@@ -22,6 +22,10 @@
 typedef struct HjpWatchedFile {
     char   path[1024];
     time_t last_mtime;
+    long last_nsec;
+    int64_t last_size;
+    bool exists;
+    int id;
     bool   changed;
     bool   active;
 } HjpWatchedFile;
@@ -35,6 +39,7 @@ typedef void (*HjpReloadCallback)(const char *path, void *user_data);
 typedef struct HjpHotReloader {
     HjpWatchedFile   watches[HJP_HOTRELOAD_MAX_WATCHES];
     int              watch_count;
+    int              next_id;
     HjpReloadCallback on_change;
     void             *user_data;
     uint32_t         poll_interval_ms; /* ポーリング間隔 (デフォルト 500ms) */
@@ -53,6 +58,7 @@ extern "C" {
  * 初期化
  * @param poll_ms  ポーリング間隔 ms (0 → デフォルト 500ms)
  */
+void hjp_hotreload_poll_now(void);
 void hjp_hotreload_init(HjpHotReloader *hr, uint32_t poll_ms);
 
 /**

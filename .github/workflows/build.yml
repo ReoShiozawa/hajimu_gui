@@ -81,6 +81,13 @@ jobs:
         shell: msys2 {0}
         run: make HAJIMU_INCLUDE=include
 
+      - name: Hot reload lifecycle (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -Iinclude -Isrc src/hjp_hotreload.c tests/test_hotreload.c -lm -o "$RUNNER_TEMP/hot-reload"
+          "$RUNNER_TEMP/hot-reload" "$RUNNER_TEMP/watch-fixture"
+
       - name: Unicode境界テスト (macOS / Linux)
         if: runner.os != 'Windows'
         run: GRAPHEME_SANITIZE=1 sh tests/check-grapheme.sh

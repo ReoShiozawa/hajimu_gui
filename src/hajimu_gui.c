@@ -1808,6 +1808,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
 
     while (app->running || app->closing) {
         uint32_t frame_start = hjp_get_ticks();
+        hjp_hotreload_poll_now();
 
         /* ── イベント処理 ── */
         app->in.clicked  = false;
