@@ -27,7 +27,8 @@ jobs:
         include:
           - os: macos-latest
             suffix: macos
-          - os: ubuntu-latest
+          # 配布先の最低検証環境より新しいglibcをリンクしない。
+          - os: ubuntu-24.04
             suffix: linux-x64
           - os: windows-latest
             suffix: windows-x64
