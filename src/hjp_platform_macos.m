@@ -136,13 +136,15 @@ void hjp_native_menubar_begin_menu(const char *title) {
 }
 
 static void hjp__enable_menu_item(NSMenu *menu, uint32_t tag, bool enabled) {
-    for (NSMenuItem *item in menu.itemArray) {
+    // 毎フレームの有効状態更新で、メニュー全体の配列コピーを作らない。
+    for (NSInteger i = 0; i < menu.numberOfItems; ++i) {
+        NSMenuItem *item = [menu itemAtIndex:i];
         if ((uint32_t)item.tag == tag && item.action == @selector(menuAction:)) item.enabled = enabled;
         if (item.submenu) hjp__enable_menu_item(item.submenu, tag, enabled);
     }
 }
 void hjp_native_menubar_enable_item(uint32_t tag, bool enabled) {
-    hjp__enable_menu_item(NSApp.mainMenu, tag, enabled);
+    @autoreleasepool { hjp__enable_menu_item(NSApp.mainMenu, tag, enabled); }
 }
 
 void hjp_native_menubar_add_item(const char *title, const char *shortcut, uint32_t tag) {
@@ -1139,97 +1141,107 @@ void hjp_set_text_input_rect(HjpWindow *window, float x, float y, float w, float
 }
 
 void hjp_accessibility_begin(HjpWindow *window) {
-    HjpOpenGLView *view = window ? window->glview : nil;
-    if (!view) return;
-    if (!view.accessibleCache) view.accessibleCache = [NSMutableDictionary dictionary];
-    if (!view.accessibleFrame) view.accessibleFrame = [NSMutableArray array];
-    [view.accessibleFrame removeAllObjects];
-    for (HjpAccessibilityElement *element in view.accessibleCache.allValues) {
-        element.live = NO;
-        element.accessibilityEnabled = NO;
+    @autoreleasepool {
+        HjpOpenGLView *view = window ? window->glview : nil;
+        if (!view) return;
+        if (!view.accessibleCache) view.accessibleCache = [NSMutableDictionary dictionary];
+        if (!view.accessibleFrame) view.accessibleFrame = [NSMutableArray array];
+        [view.accessibleFrame removeAllObjects];
+        for (HjpAccessibilityElement *element in view.accessibleCache.allValues) {
+            element.live = NO;
+            element.accessibilityEnabled = NO;
+        }
     }
 }
 int hjp_accessibility_window_id(HjpWindow *window) {
     return window ? window->windowId : -1;
 }
 bool hjp_accessibility_announce(HjpWindow *window, const char *text) {
-    if (!window || !window->glview || !text || !*text) return false;
-    NSString *message = [NSString stringWithUTF8String:text];
-    if (!message) return false;
-    NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
-        @{NSAccessibilityAnnouncementKey: message, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)});
-    return true;
+    @autoreleasepool {
+        if (!window || !window->glview || !text || !*text) return false;
+        NSString *message = [NSString stringWithUTF8String:text];
+        if (!message) return false;
+        NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+            @{NSAccessibilityAnnouncementKey: message, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)});
+        return true;
+    }
 }
 bool hjp_accessibility_add(HjpWindow *window, uint32_t id, const char *name, const char *help,
     int role, float x, float y, float w, float h, bool enabled, bool selected) {
-    HjpOpenGLView *view = window ? window->glview : nil;
-    if (!view || !view.accessibleCache || w <= 0 || h <= 0 || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h)) return false;
-    NSNumber *key = @(id);
-    HjpAccessibilityElement *element = view.accessibleCache[key];
-    if (element && ((role >= 3) != [element isKindOfClass:HjpAccessibilityTextElement.class])) {
-        element.live = NO;
-        [view.accessibleCache removeObjectForKey:key];
-        [view.accessibleFrame removeObject:element];
-        element = nil;
-    }
-    if (!element) {
-        if (view.accessibleCache.count >= 512) {
-            for (NSNumber *old in view.accessibleCache.allKeys) if (!view.accessibleCache[old].live) {
-                [view.accessibleCache removeObjectForKey:old]; break;
-            }
+    @autoreleasepool {
+        HjpOpenGLView *view = window ? window->glview : nil;
+        if (!view || !view.accessibleCache || w <= 0 || h <= 0 || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h)) return false;
+        NSNumber *key = @(id);
+        HjpAccessibilityElement *element = view.accessibleCache[key];
+        if (element && ((role >= 3) != [element isKindOfClass:HjpAccessibilityTextElement.class])) {
+            element.live = NO;
+            [view.accessibleCache removeObjectForKey:key];
+            [view.accessibleFrame removeObject:element];
+            element = nil;
         }
-        if (view.accessibleCache.count >= 512) return false;
-        element = role >= 3 ? [[HjpAccessibilityTextElement alloc] init] : [[HjpAccessibilityElement alloc] init];
-        element.widgetID = id;
-        element.ownerView = view;
-        view.accessibleCache[key] = element;
+        if (!element) {
+            if (view.accessibleCache.count >= 512) {
+                for (NSNumber *old in view.accessibleCache.allKeys) if (!view.accessibleCache[old].live) {
+                    [view.accessibleCache removeObjectForKey:old]; break;
+                }
+            }
+            if (view.accessibleCache.count >= 512) return false;
+            element = role >= 3 ? [[HjpAccessibilityTextElement alloc] init] : [[HjpAccessibilityElement alloc] init];
+            element.widgetID = id;
+            element.ownerView = view;
+            view.accessibleCache[key] = element;
+        }
+        if (!element.live) [view.accessibleFrame addObject:element];
+        element.live = YES;
+        element.accessibilityElement = YES;
+        element.accessibilityRole = role == 1 ? NSAccessibilityCheckBoxRole : role == 2 ? NSAccessibilityRadioButtonRole :
+            role == 4 ? NSAccessibilityTextAreaRole : role >= 3 ? NSAccessibilityTextFieldRole : NSAccessibilityButtonRole;
+        element.accessibilityLabel = (name ? [NSString stringWithUTF8String:name] : nil) ?: @"";
+        element.accessibilityHelp = (help ? [NSString stringWithUTF8String:help] : nil) ?: @"";
+        element.accessibilityEnabled = enabled;
+        if (role < 3) element.accessibilityValue = role == 1 || role == 2 ? @(selected) : nil;
+        element.accessibilityFrameInParentSpace = NSMakeRect(x, view.isFlipped ? y : view.bounds.size.height - y - h, w, h);
+        return true;
     }
-    if (!element.live) [view.accessibleFrame addObject:element];
-    element.live = YES;
-    element.accessibilityElement = YES;
-    element.accessibilityRole = role == 1 ? NSAccessibilityCheckBoxRole : role == 2 ? NSAccessibilityRadioButtonRole :
-        role == 4 ? NSAccessibilityTextAreaRole : role >= 3 ? NSAccessibilityTextFieldRole : NSAccessibilityButtonRole;
-    element.accessibilityLabel = (name ? [NSString stringWithUTF8String:name] : nil) ?: @"";
-    element.accessibilityHelp = (help ? [NSString stringWithUTF8String:help] : nil) ?: @"";
-    element.accessibilityEnabled = enabled;
-    if (role < 3) element.accessibilityValue = role == 1 || role == 2 ? @(selected) : nil;
-    element.accessibilityFrameInParentSpace = NSMakeRect(x, view.isFlipped ? y : view.bounds.size.height - y - h, w, h);
-    return true;
 }
 bool hjp_accessibility_text(HjpWindow *window, uint32_t id, const char *name, const char *help,
     const char *text, int start, int end, float x, float y, float w, float h,
     bool enabled, bool focused, bool secure, bool multiline) {
-    NSString *value = secure ? @"" : (text ? [NSString stringWithUTF8String:text] : nil);
-    if (!value || start < 0 || end < start || (size_t)end > strlen(text ? text : "")) return false;
-    NSString *prefix = secure ? @"" : [[NSString alloc] initWithBytes:text length:start encoding:NSUTF8StringEncoding];
-    NSString *selection = secure ? @"" : [[NSString alloc] initWithBytes:text + start length:end - start encoding:NSUTF8StringEncoding];
-    if (!prefix || !selection) return false;
-    if (!hjp_accessibility_add(window, id, name, help, multiline ? 4 : 3, x, y, w, h, enabled, false)) return false;
-    HjpAccessibilityTextElement *element = (HjpAccessibilityTextElement *)window->glview.accessibleCache[@(id)];
-    BOOL changedFocus = element.snapshotFocused != focused;
-    BOOL changedValue = element.snapshotText && ![element.snapshotText isEqualToString:value];
-    NSRange range = NSMakeRange(prefix.length, selection.length);
-    BOOL changedSelection = !NSEqualRanges(element.snapshotSelection, range);
-    element.secure = secure;
-    element.accessibilitySubrole = secure ? NSAccessibilitySecureTextFieldSubrole : nil;
-    element.accessibilityProtectedContent = secure;
-    element.snapshotText = value;
-    element.snapshotSelection = range;
-    element.snapshotFocused = focused;
-    if (changedFocus) NSAccessibilityPostNotification(element, NSAccessibilityFocusedUIElementChangedNotification);
-    if (changedValue && !secure) NSAccessibilityPostNotification(element, NSAccessibilityValueChangedNotification);
-    if (changedSelection && !secure) NSAccessibilityPostNotification(element, NSAccessibilitySelectedTextChangedNotification);
-    return true;
+    @autoreleasepool {
+        NSString *value = secure ? @"" : (text ? [NSString stringWithUTF8String:text] : nil);
+        if (!value || start < 0 || end < start || (size_t)end > strlen(text ? text : "")) return false;
+        NSString *prefix = secure ? @"" : [[NSString alloc] initWithBytes:text length:start encoding:NSUTF8StringEncoding];
+        NSString *selection = secure ? @"" : [[NSString alloc] initWithBytes:text + start length:end - start encoding:NSUTF8StringEncoding];
+        if (!prefix || !selection) return false;
+        if (!hjp_accessibility_add(window, id, name, help, multiline ? 4 : 3, x, y, w, h, enabled, false)) return false;
+        HjpAccessibilityTextElement *element = (HjpAccessibilityTextElement *)window->glview.accessibleCache[@(id)];
+        BOOL changedFocus = element.snapshotFocused != focused;
+        BOOL changedValue = element.snapshotText && ![element.snapshotText isEqualToString:value];
+        NSRange range = NSMakeRange(prefix.length, selection.length);
+        BOOL changedSelection = !NSEqualRanges(element.snapshotSelection, range);
+        element.secure = secure;
+        element.accessibilitySubrole = secure ? NSAccessibilitySecureTextFieldSubrole : nil;
+        element.accessibilityProtectedContent = secure;
+        element.snapshotText = value;
+        element.snapshotSelection = range;
+        element.snapshotFocused = focused;
+        if (changedFocus) NSAccessibilityPostNotification(element, NSAccessibilityFocusedUIElementChangedNotification);
+        if (changedValue && !secure) NSAccessibilityPostNotification(element, NSAccessibilityValueChangedNotification);
+        if (changedSelection && !secure) NSAccessibilityPostNotification(element, NSAccessibilitySelectedTextChangedNotification);
+        return true;
+    }
 }
 void hjp_accessibility_end(HjpWindow *window) {
-    HjpOpenGLView *view = window ? window->glview : nil;
-    if (!view) return;
-    for (NSNumber *key in [view.accessibleCache.allKeys copy])
-        if (!view.accessibleCache[key].live) [view.accessibleCache removeObjectForKey:key];
-    NSArray *next = [view.accessibleFrame copy];
-    BOOL changed = ![view.accessiblePublished isEqualToArray:next];
-    view.accessiblePublished = next;
-    if (changed) NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+    @autoreleasepool {
+        HjpOpenGLView *view = window ? window->glview : nil;
+        if (!view) return;
+        for (NSNumber *key in [view.accessibleCache.allKeys copy])
+            if (!view.accessibleCache[key].live) [view.accessibleCache removeObjectForKey:key];
+        NSArray *next = [view.accessibleFrame copy];
+        BOOL changed = ![view.accessiblePublished isEqualToArray:next];
+        view.accessiblePublished = next;
+        if (changed) NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+    }
 }
 
 /* =====================================================================

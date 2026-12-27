@@ -935,6 +935,7 @@ static void check_modal_stack(void) {
         char title[32]; snprintf(title, sizeof(title), "modal-%d", i);
         hajimu_array_push(&limit, hajimu_string(title));
     }
+    assert(hajimu_plugin_borrows_arguments(fn_modal_reserve));
     assert(fn_modal_reserve(1, &limit).boolean && g_cur->modal_count == GUI_MAX_MODALS);
     hajimu_array_push(&limit, hajimu_string("overflow"));
     assert(!fn_modal_reserve(1, &limit).boolean && g_cur->modal_count == GUI_MAX_MODALS);

@@ -25123,7 +25123,7 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
 
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_text || fn == fn_heading || fn == fn_button ||
+    return fn == fn_modal_reserve || fn == fn_text || fn == fn_heading || fn == fn_button ||
         fn == fn_ellipsis_text || fn == fn_detail_row || fn == fn_small_button ||
         fn == fn_async_exec || fn == fn_task_progress || fn == fn_task_cancel ||
         fn == fn_task_state || fn == fn_task_release || fn == fn_task_notify || fn == fn_task_output || fn == fn_close_state || fn == fn_input_state ||
