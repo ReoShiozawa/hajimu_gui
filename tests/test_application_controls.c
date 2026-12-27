@@ -2257,6 +2257,60 @@ static void check_async_arguments(void) {
     assert(fn_async_exec(2, args).number == -1);
 }
 
+static void check_virtual_keyboard(void) {
+    Value area[] = {hajimu_number(276), hajimu_number(100), hajimu_string("db-key-scroll")};
+    Value args[] = {hajimu_number(10000), hajimu_number(0), hajimu_string("db-key-focus"), hajimu_number(5000)};
+    g_cur->nav_enabled = true;
+    g_cur->nav_focus = gui_hash("db-key-focus"); g_cur->focused = 0;
+    for (int i=0; i<4; i++) {
+        frame(false, false, 500);
+        g_cur->in.last_key = i == 0 ? HJPK_PAGEDOWN : HJPK_PAGEUP;
+        gui_nav_begin();
+        if (i == 3) strcpy(g_cur->composition,"input");
+        Value slot = fn_scroll_begin(3, area);
+        Value range = fn_virtual_scroll(4, args);
+        int selected = (int)gui_dict_lookup(range,"選択").number;
+        if (i == 0) assert(selected > 5000 && selected <= 5003);
+        if (i == 1) assert(selected == 5000);
+        if (i == 2) assert(selected == 0);
+        if (i == 3) assert(selected == 3 && g_cur->in.last_key == HJPK_PAGEUP);
+        else {
+            assert(!g_cur->in.last_key);
+            assert(gui_dict_lookup(range,"開始").number <= selected && selected < gui_dict_lookup(range,"終了").number);
+        }
+        g_cur->composition[0] = 0;
+        g_cur->lay.y += 10000 * (GUI_FONT_SIZE * 1.4f + 16 + GUI_MARGIN);
+        fn_scroll_end(1, &slot); gui_nav_end();
+        args[3] = hajimu_number(i == 0 ? selected : i == 1 ? 1 : 3);
+    }
+    float step = GUI_FONT_SIZE * 1.4f + 16 + GUI_MARGIN;
+    for (int i = 0; i < 6; i++) {
+        frame(false, false, 500);
+        g_cur->in.key_end = i == 0;
+        g_cur->in.key_up = i == 1;
+        g_cur->in.key_home = i >= 2;
+        gui_nav_begin();
+        if (i == 3) g_cur->focused = gui_hash("other-text");
+        if (i == 4) g_disabled = true;
+        if (i == 5) g_cur->nav_focus = gui_hash("other-list");
+        Value slot = fn_scroll_begin(3, area);
+        Value range = fn_virtual_scroll(4, args);
+        g_disabled = false;
+        int selected = (int)gui_dict_lookup(range, "選択").number;
+        int first = (int)gui_dict_lookup(range, "開始").number;
+        int end = (int)gui_dict_lookup(range, "終了").number;
+        assert(selected == (i == 0 ? 9999 : i == 1 ? 9998 : i == 2 ? 0 : 7));
+        if (i < 3) assert(first <= selected && selected < end);
+        assert(end - first <= 4 && g_cur->nav_current_count <= 1);
+        assert(g_cur->in.key_home == (i >= 3));
+        g_cur->lay.y += 10000 * step;
+        fn_scroll_end(1, &slot); gui_nav_end();
+        assert(fabsf(g_scrolls[(int)slot.number].content_h - 10000 * step) < 1);
+        args[3] = hajimu_number(i < 1 ? selected : 7);
+    }
+    g_cur->focused = g_cur->nav_focus = 0; g_cur->nav_enabled = false;
+}
+
 static void check_virtual_rows(void) {
     GuiScrollRegion saved[GUI_MAX_SCROLL]; memcpy(saved, g_scrolls, sizeof(saved));
     memset(g_scrolls, 0, sizeof(g_scrolls));
@@ -2406,6 +2460,7 @@ int main(void) {
     check_popup_loop();
     check_compact_rows();
     check_virtual_rows();
+    check_virtual_keyboard();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();

@@ -130,6 +130,8 @@ static HjpKeycode xkey_to_hjp(KeySym ks) {
         case XK_Up:         return HJPK_UP;
         case XK_Down:       return HJPK_DOWN;
         case XK_Home:       return HJPK_HOME;
+        case XK_Page_Up:    return HJPK_PAGEUP;
+        case XK_Page_Down:  return HJPK_PAGEDOWN;
         case XK_End:        return HJPK_END;
         case XK_space:      return ' ';
         default:            return (HjpKeycode)ks;

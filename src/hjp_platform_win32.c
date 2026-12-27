@@ -174,6 +174,8 @@ static HjpKeycode vk_to_hjp(WPARAM vk) {
         case VK_UP:         return HJPK_UP;
         case VK_DOWN:       return HJPK_DOWN;
         case VK_HOME:       return HJPK_HOME;
+        case VK_PRIOR:      return HJPK_PAGEUP;
+        case VK_NEXT:       return HJPK_PAGEDOWN;
         case VK_END:        return HJPK_END;
         case VK_SPACE:      return ' ';
         default:            return (HjpKeycode)vk;

@@ -2531,7 +2531,8 @@ static Value fn_detail_row(int argc, Value *argv) {
                             w - 24, GUI_FONT_SIZE * 1.4f, false);
         }
     }
-    clicked = gui_nav_control(gui_hash(argv[0].string.data), x, y, w, h) || clicked;
+    if (argc < 5 || argv[4].type != VALUE_BOOL || argv[4].boolean)
+        clicked = gui_nav_control(gui_hash(argv[0].string.data), x, y, w, h) || clicked;
     gui_accessible(gui_hash(argv[0].string.data), argv[1].string.data, 0, x, y, w, h, !g_disabled, selected);
     gui_advance(h);
     return hajimu_bool(clicked);
@@ -10285,9 +10286,10 @@ static Value fn_tab_order(int argc, Value *argv) {
     return hajimu_null();
 }
 
-/* 行送り0は補足なしの一覧項目。範囲は0始まり・終了を含まない。配置は変更しない。 */
+/* 範囲は0始まり・終了を含まない。4引数の場合だけキー操作で縦位置を変更する。 */
 static Value fn_virtual_scroll(int argc, Value *argv) {
     int start = 0, end = 0;
+    int selected = -1;
     double before = 0, after = 0;
     if (g_cur && argc >= 2 && argv[0].type == VALUE_NUMBER && argv[1].type == VALUE_NUMBER &&
         isfinite(argv[0].number) && argv[0].number >= 0 && argv[0].number <= INT_MAX &&
@@ -10301,6 +10303,44 @@ static Value fn_virtual_scroll(int argc, Value *argv) {
             float x = g_cur->lay.x + g_cur->lay.indent + GUI_PADDING, y = 0;
             float w = g_cur->lay.w - g_cur->lay.indent - GUI_PADDING * 2, h = g_cur->win_h;
             if (gui_visible_rect(&x, &y, &w, &h)) {
+                if (argc == 4 && gui_scroll_name_valid(argv[2]) && argv[3].type == VALUE_NUMBER &&
+                    argv[3].number >= -1 && argv[3].number <= INT_MAX &&
+                    floor(argv[3].number) == argv[3].number) {
+                    selected = argv[3].number < total ? (int)argv[3].number : -1;
+                    int slot = GUI_MAX_SCROLL - 1;
+                    while (slot >= 0 && !g_scrolls[slot].active) slot--;
+                    float top = fmaxf(y, g_cur->lay.y);
+                    float bottom = (float)fmin(y + h, g_cur->lay.y + height);
+                    if (slot >= 0 && g_scrolls[slot].state_id && !g_scrolls[slot].state_child &&
+                        bottom > top && gui_nav_register(gui_hash(argv[2].string.data), x, top, w, bottom - top)) {
+                        bool moving = g_cur->in.key_up || g_cur->in.key_down || g_cur->in.key_home || g_cur->in.key_end;
+                        HjpKeycode key = g_cur->in.last_key;
+                        if (!moving && (key == HJPK_PAGEUP || key == HJPK_PAGEDOWN) &&
+                            !g_cur->focused && !g_cur->nav_direction && !g_cur->nav_transition &&
+                            !g_cur->composition[0] && total > 0) {
+                            double page = fmax(1, floor(h / step));
+                            double target = selected + (key == HJPK_PAGEUP ? -page : page);
+                            if (selected < 0) target = key == HJPK_PAGEUP ? total - 1 : 0;
+                            selected = (int)fmin(total - 1, fmax(0, target));
+                            g_cur->in.last_key = 0;
+                            moving = true;
+                        } else selected = gui_nav_index(selected, total);
+                        if (moving && !g_cur->in.key_up && !g_cur->in.key_down &&
+                            !g_cur->in.key_home && !g_cur->in.key_end && selected >= 0 && selected < total) {
+                            GuiScrollRegion *region = &g_scrolls[slot];
+                            double row = g_cur->lay.y + step * selected;
+                            double row_h = argv[1].number == 0 ? step - GUI_MARGIN : step;
+                            double delta = row < y || row_h > h ? row - y : fmax(0, row + row_h - (y + h));
+                            float position = (float)fmax(0, region->scroll_y + delta);
+                            /* 描画位置とオフセットを同時に変え、本文全高は維持する。 */
+                            g_cur->lay.y -= position - region->scroll_y;
+                            region->scroll_y = position;
+                        }
+                        Hjpcontext *vg = g_cur->vg;
+                        hjpBeginPath(vg); hjpRect(vg, x - 3, y, 2, h);
+                        hjpFillColor(vg, TH_ACCENT); hjpFill(vg);
+                    }
+                }
                 start = (int)fmax(0, fmin(total, floor(((double)y - g_cur->lay.y) / step)));
                 end = (int)fmax(start, fmin(total, ceil(((double)y + h - g_cur->lay.y) / step)));
             }
@@ -10313,6 +10353,7 @@ static Value fn_virtual_scroll(int argc, Value *argv) {
     dict_set(&result, "終了", hajimu_number(end));
     dict_set(&result, "前余白", hajimu_number(before));
     dict_set(&result, "後余白", hajimu_number(after));
+    if (argc == 4) dict_set(&result, "選択", hajimu_number(selected));
     return result;
 }
 
@@ -25104,7 +25145,7 @@ static HajimuPluginFunc gui_functions[] = {
     {"利用可能幅", fn_available_width, 0, 0},
     {"制約幅", fn_constrained_widths, 2, 3},
     {"省略テキスト", fn_ellipsis_text, 1, 2},
-    {"一覧項目", fn_detail_row, 3, 4},
+    {"一覧項目", fn_detail_row, 3, 5},
     /* --- Phase 1: コア --- */
     {"アプリ作成",           fn_app_create,    3, 3},
     {"描画ループ",           fn_draw_loop,     2, 2},
@@ -25346,7 +25387,7 @@ static HajimuPluginFunc gui_functions[] = {
     {"フォーカス設定",       fn_focus_set,       1, 2},
     {"フォーカス取得",       fn_focus_get,       0, 0},
     {"タブ順序",             fn_tab_order,       1, 1},
-    {"仮想スクロール",       fn_virtual_scroll,  2, 2},
+    {"仮想スクロール",       fn_virtual_scroll,  2, 4},
     {"テーブルフィルター",   fn_table_filter,    3, 3},
     {"テーブルページ",       fn_table_page,      3, 3},
     {"テーブル列幅",         fn_table_col_width, 3, 3},
@@ -26519,7 +26560,7 @@ HAJIMU_PLUGIN_ABI_EXPORT()
 HAJIMU_PLUGIN_EXPORT HajimuPluginInfo *hajimu_plugin_init(void) {
     static HajimuPluginInfo info = {
         .name           = "hajimu_gui",
-        .version        = "14.50.1",
+        .version        = "14.51.0",
         .author         = "Reo Shiozawa",
         .description    = "はじむ用 GUI パッケージ — 自製プラットフォーム + 即時モード",
         .functions      = gui_functions,

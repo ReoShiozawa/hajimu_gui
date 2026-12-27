@@ -104,7 +104,9 @@ enum HjpKeycodes {
     HJPK_DOWN       = 0x40000051,
     HJPK_UP         = 0x40000052,
     HJPK_HOME       = 0x4000004A,
+    HJPK_PAGEUP     = 0x4000004B,
     HJPK_END        = 0x4000004D,
+    HJPK_PAGEDOWN   = 0x4000004E,
     HJPK_KP_ENTER   = 0x40000058,
     HJPK_a = 'a', HJPK_c = 'c', HJPK_v = 'v', HJPK_x = 'x',
 };

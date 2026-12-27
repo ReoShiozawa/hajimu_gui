@@ -228,6 +228,8 @@ static HjpKeycode hjp__macKeyToHjp(unsigned short keyCode) {
     case 0x7D: return HJPK_DOWN;
     case 0x7E: return HJPK_UP;
     case 0x73: return HJPK_HOME;
+    case 0x74: return HJPK_PAGEUP;
+    case 0x79: return HJPK_PAGEDOWN;
     case 0x77: return HJPK_END;
     default: break;
     }
