@@ -758,9 +758,20 @@ typedef struct {
     int handle;
     int w, h;
     bool valid;
+    Hjpcontext *owner;
 } GuiImage;
 
 static GuiImage g_images[GUI_MAX_IMAGES];
+
+/* 予約済みの描画が参照する画像は、フレームを送出してから解放する。 */
+static void gui_image_collect(Hjpcontext *vg, bool closing) {
+    for (int i = 0; i < GUI_MAX_IMAGES; i++) {
+        GuiImage *img = &g_images[i];
+        if (img->owner != vg || (img->valid && !closing)) continue;
+        if (!closing) hjpDeleteImage(vg, img->handle);
+        *img = (GuiImage){0};
+    }
+}
 static bool     g_canvas_active = false;
 static float    g_canvas_ox = 0, g_canvas_oy = 0;
 static float    g_canvas_w  = 0, g_canvas_h  = 0;
@@ -2064,6 +2075,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
         if (!app->running && !app->closing) {
             g_cur = NULL;
             hjpEndFrame(app->vg);
+            gui_image_collect(app->vg, false);
             break;
         }
 
@@ -2090,6 +2102,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
         if (!app->running && !app->closing) {
             g_cur = NULL;
             hjpEndFrame(app->vg);
+            gui_image_collect(app->vg, false);
             break;
         }
 
@@ -2156,6 +2169,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
 
         /* ── フレーム終了 ── */
         hjpEndFrame(app->vg);
+        gui_image_collect(app->vg, false);
         if (app->screenshot_pending) {
             glReadBuffer(GL_BACK);
             gui_write_screenshot(app, app->screenshot_path);
@@ -2268,7 +2282,11 @@ static Value fn_app_quit(int argc, Value *argv) {
     app->text_buf_count = 0;
     hjp_tasks_close(app);
 
-    if (app->vg) { hjpDeleteGL3(app->vg); app->vg = NULL; }
+    if (app->vg) {
+        gui_image_collect(app->vg, true);
+        hjpDeleteGL3(app->vg);
+        app->vg = NULL;
+    }
     if (app->gl) { hjp_gl_delete_context(app->gl); app->gl = NULL; }
     if (app->window) { hjp_window_destroy(app->window); app->window = NULL; }
     app->valid = false;
@@ -6442,14 +6460,25 @@ static Value fn_image_load(int argc, Value *argv) {
         return hajimu_number(-1);
     int slot = -1;
     for (int i = 0; i < GUI_MAX_IMAGES; i++)
-        if (!g_images[i].valid) { slot = i; break; }
+        if (!g_images[i].owner) { slot = i; break; }
     if (slot < 0) return hajimu_number(-1);
     int handle = hjpCreateImage(g_cur->vg, argv[0].string.data, 0);
     if (handle <= 0) return hajimu_number(-1);
     int iw, ih;
     hjpImageSize(g_cur->vg, handle, &iw, &ih);
-    g_images[slot] = (GuiImage){handle, iw, ih, true};
+    g_images[slot] = (GuiImage){handle, iw, ih, true, g_cur->vg};
     return hajimu_number(slot);
+}
+
+static Value fn_image_release(int argc, Value *argv) {
+    if (!g_cur || argc < 1 || argv[0].type != VALUE_NUMBER) return hajimu_bool(false);
+    double id = argv[0].number;
+    if (!isfinite(id) || id < 0 || id >= GUI_MAX_IMAGES || id != (int)id)
+        return hajimu_bool(false);
+    GuiImage *img = &g_images[(int)id];
+    if (!img->valid || img->owner != g_cur->vg) return hajimu_bool(false);
+    img->valid = false;
+    return hajimu_bool(true);
 }
 
 /* 画像幅(画像) / 画像高さ(画像) → 数値
@@ -25262,6 +25291,7 @@ static HajimuPluginFunc gui_functions[] = {
     {"ベジェ",               fn_bezier,        6, 6},
     {"線形グラデーション",   fn_linear_gradient, 6, 6},
     {"画像読み込み",         fn_image_load,    1, 1},
+    {"画像解放",             fn_image_release, 1, 1},
     {"画像幅",               fn_image_width,   1, 1},
     {"image_width",          fn_image_width,   1, 1},
     {"画像高さ",             fn_image_height,  1, 1},
