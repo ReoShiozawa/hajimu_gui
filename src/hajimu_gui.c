@@ -20978,7 +20978,56 @@ static Value fn_ai_progress(int argc, Value *argv) {
 }
 
 static Value fn_voice_input(int argc, Value *argv) { (void)argc; (void)argv; return hajimu_string(""); }
-static Value fn_voice_synthesis(int argc, Value *argv) { (void)argc; (void)argv; return hajimu_null(); }
+#ifdef HJP_MAC_MEDIA
+extern bool hjp_speak(const char *, float);
+extern bool hjp_movie_start(const char *, float);
+extern int hjp_movie_state(void);
+extern void hjp_movie_stop(void);
+#endif
+
+/* 読み上げ・映像は一つずつ。音量は 0..1、未対応環境では偽を返す。 */
+static Value fn_media_available(int argc, Value *argv) {
+    (void)argc; (void)argv;
+#ifdef HJP_MAC_MEDIA
+    return hajimu_bool(true);
+#else
+    return hajimu_bool(false);
+#endif
+}
+static Value gui_media_start(int argc, Value *argv, bool movie) {
+    if (!argc || argv[0].type != VALUE_STRING ||
+        (argc > 1 && (argv[1].type != VALUE_NUMBER || !isfinite(argv[1].number))))
+        return hajimu_bool(false);
+#ifdef HJP_MAC_MEDIA
+    float volume = argc > 1 ? fmin(1, fmax(0, argv[1].number)) : 1;
+    return hajimu_bool(movie ? hjp_movie_start(argv[0].string.data, volume)
+                             : hjp_speak(argv[0].string.data, volume));
+#else
+    (void)movie;
+    return hajimu_bool(false);
+#endif
+}
+static Value fn_voice_synthesis(int argc, Value *argv) {
+    return gui_media_start(argc, argv, false);
+}
+static Value fn_movie_start(int argc, Value *argv) {
+    return gui_media_start(argc, argv, true);
+}
+static Value fn_movie_state(int argc, Value *argv) {
+    (void)argc; (void)argv;
+#ifdef HJP_MAC_MEDIA
+    return hajimu_number(hjp_movie_state());
+#else
+    return hajimu_number(-1);
+#endif
+}
+static Value fn_movie_stop(int argc, Value *argv) {
+    (void)argc; (void)argv;
+#ifdef HJP_MAC_MEDIA
+    hjp_movie_stop();
+#endif
+    return hajimu_null();
+}
 static Value fn_smart_search(int argc, Value *argv) { (void)argc; (void)argv; return hajimu_null(); }
 
 /* サジェストカード(ID, 提案配列) → 文字列 */
@@ -26029,6 +26078,10 @@ static HajimuPluginFunc gui_functions[] = {
     {"AIプログレス",            fn_ai_progress,        1, 1},
     {"音声入力",               fn_voice_input,        0, 1},
     {"音声合成",               fn_voice_synthesis,    1, 2},
+    {"映像音声対応",           fn_media_available,    0, 0},
+    {"映像開始",               fn_movie_start,        1, 2},
+    {"映像状態",               fn_movie_state,        0, 0},
+    {"映像停止",               fn_movie_stop,         0, 0},
     {"スマート検索",           fn_smart_search,       1, 2},
     {"サジェストカード",       fn_suggest_card,       2, 2},
 

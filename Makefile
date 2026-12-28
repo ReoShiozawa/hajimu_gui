@@ -47,10 +47,11 @@ ifeq ($(OS),Windows_NT)
     CFLAGS += -shared
     LDFLAGS = -lopengl32 -lgdi32 -luser32 -lshell32 -lkernel32 -limm32 -lpthread -static-libgcc
 else ifeq ($(DETECTED_OS),Darwin)
-    SRC_PLATFORM = src/hjp_platform_macos.m
+    SRC_PLATFORM = src/hjp_platform_macos.m src/hjp_media_macos.m
     CFLAGS  = -Wall -Wextra -O2 -I$(HAJIMU_INCLUDE) -Isrc -fPIC -DGL_SILENCE_DEPRECATION -fobjc-arc
     CFLAGS += -shared -dynamiclib
-    LDFLAGS = -framework OpenGL -framework Cocoa -framework CoreText -framework CoreGraphics -framework ImageIO -lpthread
+    CFLAGS += -DHJP_MAC_MEDIA
+    LDFLAGS = -framework OpenGL -framework Cocoa -framework CoreText -framework CoreGraphics -framework ImageIO -framework AVFoundation -framework QuartzCore -framework CoreMedia -lpthread
 else
     SRC_PLATFORM = src/hjp_platform_linux.c
     CFLAGS  = -Wall -Wextra -O2 -I$(HAJIMU_INCLUDE) -Isrc -fPIC
@@ -137,7 +138,8 @@ build-macos:
 	@mkdir -p $(DIST)
 	gcc -shared -dynamiclib -fPIC -O2 -DGL_SILENCE_DEPRECATION -fobjc-arc \
 	  -I$(HAJIMU_INC) -Isrc \
-	  $(SRC_ALL) src/hjp_platform_macos.m \
+	  $(SRC_ALL) src/hjp_platform_macos.m src/hjp_media_macos.m -DHJP_MAC_MEDIA \
+	  -framework AVFoundation -framework QuartzCore -framework CoreMedia \
 	  -framework OpenGL -framework Cocoa -framework CoreText \
 	  -framework CoreGraphics -framework ImageIO -lpthread \
 	  -o $(DIST)/$(PLUGIN_NAME)-macos.hjp

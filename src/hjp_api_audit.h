@@ -119,7 +119,6 @@ static const char *gui_constant_return_candidates[] = {
     "二要素認証入力",
     "セッションタイムアウト",
     "音声入力",
-    "音声合成",
     "スマート検索",
     "日付ロケール",
     "数値ロケール",
