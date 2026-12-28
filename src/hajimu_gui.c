@@ -3968,7 +3968,37 @@ static void gui_textarea_navigate(GuiTextBuf *tb, uint32_t id, bool hovered,
  * テキストエリア(ラベル, 値 [, 行数]) → 文字列
  *   複数行テキスト入力。Enter で改行挿入。
  * ---------------------------------------------------------------*/
-static Value fn_textarea(int argc, Value *argv) {
+/* 原稿入力では表示中の行だけを色分けする。折返し後の行も論理行の
+ * 先頭を参照し、計測・選択・IMEは通常のテキストエリアと共有する。 */
+static void gui_manuscript_row(Hjpcontext *vg, float x, float y,
+                               const char *line, const char *start, const char *end) {
+    const char *text = line;
+    if (*text == '#') {
+        text++;
+        while (*text >= '0' && *text <= '9') text++;
+        if (*text == ' ') text++;
+    }
+    const char *prefix = text;
+    if (*text == '@') {
+        while (*prefix && *prefix != ' ' && *prefix != '\n') prefix++;
+    } else {
+        for (const char *p = text; *p && *p != '\n' && p - text <= 256; ++p) {
+            if (!strncmp(p, "「", 3)) { prefix = p; break; }
+        }
+    }
+    const char *cuts[] = {text, prefix, end};
+    Hjpcolor colors[] = {hjpRGB(112, 127, 141), *text == '@' ? TH_ACCENT : hjpRGB(159, 96, 32), TH_TEXT};
+    const char *a = start;
+    for (int i = 0; i < 3 && a < end; i++) {
+        const char *b = cuts[i] < end ? cuts[i] : end;
+        if (a >= b) continue;
+        hjpFillColor(vg, colors[i]);
+        hjpText(vg, x + (a == start ? 0 : hjpTextBounds(vg, 0, 0, start, a, NULL)), y, a, b);
+        a = b;
+    }
+}
+
+static Value gui_textarea_impl(int argc, Value *argv, bool manuscript) {
     if (!g_cur || argc < 2 || argv[0].type != VALUE_STRING)
         return (argc >= 2) ? gui_owned_control_value(argv[1]) : hajimu_string("");
 
@@ -4103,8 +4133,14 @@ static Value fn_textarea(int argc, Value *argv) {
                 hjpFillColor(vg, hjpRGBA(70, 130, 210, 100)); hjpFill(vg);
             }
         }
-        hjpFillColor(vg, TH_TEXT);
-        hjpText(vg, tx, cy, rows[i].start, rows[i].end);
+        if (manuscript) {
+            const char *line = rows[i].start;
+            while (line > display && line[-1] != '\n') --line;
+            gui_manuscript_row(vg, tx, cy, line, rows[i].start, rows[i].end);
+        } else {
+            hjpFillColor(vg, TH_TEXT);
+            hjpText(vg, tx, cy, rows[i].start, rows[i].end);
+        }
         const char *a = rows[i].start > marked_start ? rows[i].start : marked_start;
         const char *b = rows[i].end < marked_end ? rows[i].end : marked_end;
         if (focused && a < b) {
@@ -4138,6 +4174,33 @@ static Value fn_textarea(int argc, Value *argv) {
     g_cur->last = (GuiLastWidget){x, y - GUI_FONT_SIZE * 1.4f - 4.0f, fw, total_h, hov};
     gui_advance(fh + GUI_FONT_SIZE * 1.4f + 8.0f);
     return hajimu_string(tb->buf);
+}
+
+static Value fn_textarea(int argc, Value *argv) {
+    return gui_textarea_impl(argc, argv, false);
+}
+
+static Value fn_manuscript(int argc, Value *argv) {
+    return gui_textarea_impl(argc, argv, true);
+}
+
+/* 外部の編集対象が変わった時だけ明示的に同期。変換中の入力を破棄しない。 */
+static Value fn_text_assign(int argc, Value *argv) {
+    if (!g_cur || argc < 2 || argv[0].type != VALUE_STRING || argv[1].type != VALUE_STRING)
+        return hajimu_bool(false);
+    uint32_t id = gui_hash(argv[0].string.data);
+    if (g_cur->focused == id && g_cur->composition[0]) return hajimu_bool(false);
+    const char *val = argv[1].string.data;
+    size_t n = strnlen(val, GUI_TEXT_LIMIT);
+    if (n >= GUI_TEXT_LIMIT) return hajimu_bool(false);
+    GuiTextBuf *tb = gui_get_text_buf(id, val);
+    if (!tb || !gui_text_reserve(tb, (int)n + 1)) return hajimu_bool(false);
+    memcpy(tb->buf, val, n + 1);
+    tb->len = (int)n;
+    gui_text_collapse(tb, tb->len);
+    tb->scroll_y = 0;
+    tb->view_initialized = false;
+    return hajimu_bool(true);
 }
 
 static const char *gui_combo_text(Value value, char number[32]) {
@@ -25206,6 +25269,8 @@ static HajimuPluginFunc gui_functions[] = {
     {"パスワード入力",       fn_password_input,2, 2},
     {"数値入力",             fn_number_input,  2, 5},
     {"テキストエリア",       fn_textarea,      2, 3},
+    {"原稿入力",             fn_manuscript,    2, 3},
+    {"入力値設定",           fn_text_assign,   2, 2},
     {"コンボボックス",       fn_combobox,      3, 4},
     /* --- Phase 4: レイアウト --- */
     {"パネル開始",           fn_panel_begin,   0, 2},
