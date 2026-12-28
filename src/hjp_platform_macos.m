@@ -1542,18 +1542,25 @@ unsigned char *hjp_image_load_mem(const unsigned char *data, int ndata, int *w, 
 
         size_t iw = CGImageGetWidth(img);
         size_t ih = CGImageGetHeight(img);
-        *w = (int)iw; *h = (int)ih;
-
-        unsigned char *pixels = (unsigned char*)malloc(iw * ih * 4);
+        if (!iw || !ih || iw > INT_MAX || ih > INT_MAX || iw > SIZE_MAX / 4 / ih) {
+            CGImageRelease(img);
+            return NULL;
+        }
+        unsigned char *pixels = (unsigned char*)calloc(ih, iw * 4);
+        if (!pixels) { CGImageRelease(img); return NULL; }
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        if (!cs) { free(pixels); CGImageRelease(img); return NULL; }
         CGContextRef cgctx = CGBitmapContextCreate(pixels, iw, ih, 8, iw*4, cs,
             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
         CGColorSpaceRelease(cs);
         if (!cgctx) { free(pixels); CGImageRelease(img); return NULL; }
 
+        // 既存の画素と合成せず、半透明を含む元画像のRGBAをそのまま転送する。
+        CGContextSetBlendMode(cgctx, kCGBlendModeCopy);
         CGContextDrawImage(cgctx, CGRectMake(0, 0, iw, ih), img);
         CGContextRelease(cgctx);
         CGImageRelease(img);
+        *w = (int)iw; *h = (int)ih;
         return pixels;
     }
 }
