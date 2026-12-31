@@ -2416,6 +2416,7 @@ static void check_virtual_rows(void) {
 #include "display_environment_native.inc"
 #include "keyframes_native.inc"
 #include "pixel_pane_native.inc"
+#include "dock_workspace_native.inc"
 
 int main(void) {
     /* 仮想macOSのソフトウェアGLは2.1止まりの場合がある。実装失敗と区別する。 */
@@ -2486,6 +2487,7 @@ int main(void) {
     check_display_environment();
     check_keyframes();
     check_pixel_pane();
+    check_dock_workspace();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();

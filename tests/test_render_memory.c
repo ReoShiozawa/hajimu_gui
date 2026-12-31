@@ -15,6 +15,13 @@ int main(void) {
     ctx->devicePxRatio = 1;
     assert(hjp__findGlyph(ctx, 'A', 0, 36) == &ctx->glyphCache[1]);
     ctx->nglyphs = 0;
+    /* 2点だけのbutt stroke: 旧実装では両端v=0で線全体が透明だった。 */
+    hjpBeginFrame(ctx,640,480,1);
+    hjpBeginPath(ctx);hjpMoveTo(ctx,20,20);hjpLineTo(ctx,300,20);
+    hjp__flattenPaths(ctx);hjp__expandStroke(ctx,2,1,HJP_BUTT,HJP_MITER,10);
+    assert(ctx->npaths==1&&ctx->paths[0].nstroke==8);
+    Hjpvertex *line=ctx->paths[0].stroke;
+    assert(line[0].v==0&&line[1].v==0&&line[2].v==1&&line[3].v==1&&line[4].v==1&&line[5].v==1&&line[6].v==0&&line[7].v==0);
     int capacity = 0;
     for (int frame = 0; frame < 10000; frame++) {
         hjpBeginFrame(ctx, 640, 480, 1);
