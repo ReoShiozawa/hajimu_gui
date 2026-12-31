@@ -136,7 +136,7 @@ static Value fn_sv_draw(int argc,Value*argv){
         p->panx=fmax(-1e6,fmin(1e6,p->panx));p->pany=fmax(-1e6,fmin(1e6,p->pany));
     }
     sv_transform(p,w,h,&scale,&ox,&oy);
-    if(pointer&&(in->clicked||in->mouse_middle)&&!s->drag){
+    if(pointer&&(in->clicked||in->mouse_middle)&&!s->drag&&!(mx<64&&my<32)){
         if(in->mouse_middle){s->drag=1;}
         else{
             double best=6/scale,px=(mx-ox)/scale,py=(my-oy)/scale;s->selected=-1;
@@ -148,6 +148,11 @@ static Value fn_sv_draw(int argc,Value*argv){
         }
     }
     s->prevx=mx;s->prevy=my;
+    /* ズーム／リセットは通常キーでも操作可。AXではフィットへ戻す操作を公開。 */
+    bool fit_press=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),s->handle,s->current,0,6),
+        "図面ビューを全体表示","現在の頁の表示倍率とパンをリセット",x,y,fminf(w,64),fminf(h,32),active);
+    if(fit_press || (pointer&&in->clicked&&mx<64&&my<32)){s->drag=0;
+        p->zoom=1;p->panx=p->pany=0;sv_transform(p,w,h,&scale,&ox,&oy);}
     if(visible){
         Hjpcontext*vg=g_cur->vg;hjpSave(vg);hjpIntersectScissor(vg,x,y,w,h);
         hjpBeginPath(vg);hjpRect(vg,x,y,w,h);hjpFillColor(vg,TH_WIDGET_BG);hjpFill(vg);
@@ -169,6 +174,9 @@ static Value fn_sv_draw(int argc,Value*argv){
             if(r>a&&bt>b){hjpBeginPath(vg);hjpRect(vg,ax+a*mini,ay+b*mini,(r-a)*mini,(bt-b)*mini);hjpStrokeColor(vg,TH_ACCENT);hjpStrokeWidth(vg,2);hjpStroke(vg);}
             hjpRestore(vg);
         }
+        hjpBeginPath(vg);hjpRoundedRect(vg,x+2,y+2,60,28,4);hjpFillColor(vg,TH_WIDGET_ACTIVE);hjpFill(vg);
+        hjpFontFaceId(vg,g_cur->font_id);hjpFontSize(vg,13);hjpTextAlign(vg,HJP_ALIGN_CENTER|HJP_ALIGN_MIDDLE);
+        hjpFillColor(vg,TH_TEXT);hjpText(vg,x+32,y+16,"全体表示",NULL);
         hjpRestore(vg);
     }
     g_cur->last=(GuiLastWidget){x,y,w,h,false};gui_advance(h);return hajimu_bool(true);

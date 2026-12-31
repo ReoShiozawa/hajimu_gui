@@ -290,8 +290,11 @@ static Value fn_vtable_draw(int argc,Value *argv) {
             int cw=t->width[c];bool fixed=c<freeze_cols;float dx=x+off-(fixed?0:(float)t->horizontal);off+=cw;
             if(fixed!=(pass==1)||dx+cw<=x+(fixed?0:frozen)||dx>=x+w)continue;
             vtb_cell_draw(dx,y,cw,VTB_HEAD_H,t->header[c],t->column==c);
-            if(active&&hh_visible&&g_cur->in.clicked&&gui_hit(g_cur->in.mx,g_cur->in.my,hx,hy,hw,hh)&&
-                g_cur->in.mx>=fmaxf(dx,x+(fixed?0:frozen))&&g_cur->in.mx<dx+cw){
+            float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+cw,x+w);
+            bool ax_sort=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,-1,c,3),t->header[c],
+                t->column==c?(t->direction>0?"昇順、押して降順":"降順、押して昇順"):"列で整列",vl,y,vr-vl,VTB_HEAD_H,active);
+            if(ax_sort||(active&&hh_visible&&g_cur->in.clicked&&gui_hit(g_cur->in.mx,g_cur->in.my,hx,hy,hw,hh)&&
+                g_cur->in.mx>=fmaxf(dx,x+(fixed?0:frozen))&&g_cur->in.mx<dx+cw)){
                 t->direction=t->column==c?-t->direction:1;t->column=c;t->dirty=t->reveal=true;
                 vtb_project(t);
             }
@@ -330,7 +333,15 @@ static Value fn_vtable_draw(int argc,Value *argv) {
             int off=0;for(int c=0;c<t->cols;c++){
                 bool fixed=c<freeze_cols;int colw=t->width[c];float dx=x+off-(fixed?0:(float)t->horizontal);off+=colw;
                 if(fixed!=(pass==1)||dx+colw<=x+(fixed?0:frozen)||dx>=x+w)continue;
-                vtb_cell_draw(dx,origin+k*VTB_ROW_H,colw,VTB_ROW_H,vtb_cell(t,t->order[k],c)->text,k>=a&&k<=b&&c>=c0&&c<=c1);
+                VtbCell*cell=vtb_cell(t,t->order[k],c);
+                bool selected=k>=a&&k<=b&&c>=c0&&c<=c1;
+                vtb_cell_draw(dx,origin+k*VTB_ROW_H,colw,VTB_ROW_H,cell->text,selected);
+                char label[512],help[320];
+                gui_a11y_copy(label,sizeof(label),cell->text);gui_a11y_copy(help,sizeof(help),t->header[c]);
+                size_t used=strlen(help);snprintf(help+used,sizeof(help)-used,"、行%d、%s",k+1,selected?"選択中":"未選択");
+                float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+colw,x+w);
+                if(collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,t->order[k],c,4),label,help,vl,origin+k*VTB_ROW_H,vr-vl,VTB_ROW_H,active))
+                    vtb_select(t,t->order[k],c,false);
             }
         }hjpRestore(vg);
     }

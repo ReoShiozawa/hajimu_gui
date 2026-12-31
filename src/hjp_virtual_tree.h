@@ -3,6 +3,23 @@
 #ifndef HJP_VIRTUAL_TREE_H
 #define HJP_VIRTUAL_TREE_H
 
+/* 可視要素へのアクセシビリティの押下を1回だけ処理。
+ * macOSの既存ネイティブAXボタンを公開する（構造化AXOutline/AXTableではない）。 */
+static uint32_t collection_ax_id(uint32_t view,int handle,int row,int column,int kind){
+    char key[96];snprintf(key,sizeof(key),"collection:%u:%d:%d:%d:%d",view,handle,row,column,kind);
+    return gui_hash(key);
+}
+static bool collection_ax(uint32_t id,const char*name,const char*help,float x,float y,float w,float h,bool enabled){
+#ifdef __APPLE__
+    if(!g_cur||g_cur->closing||(g_cur->modal_title[0]&&!g_cur->modal_entered)||
+       !gui_visible_rect(&x,&y,&w,&h))return false;
+    if(!hjp_accessibility_add(g_cur->window,id,name,help,0,x,y,w,h,enabled,false))return false;
+    if(enabled&&g_cur->in.accessibility_press==id){g_cur->in.accessibility_press=0;return true;}
+#else
+    (void)id;(void)name;(void)help;(void)x;(void)y;(void)w;(void)h;(void)enabled;
+#endif
+    return false;
+}
 enum { VT_SLOTS = 16, VT_ROWS = 50000, VT_LABEL_BYTES = 4096, VT_TEXT_BUDGET = 8 * 1024 * 1024 };
 typedef struct {
     char *label, *detail;
@@ -283,6 +300,13 @@ static Value fn_vtree_draw(int argc, Value *argv) {
     if (visible) for (int k = vt_rank_at(t, cy-origin); k < t->count && origin+t->top[k] < cy+ch; ++k) {
         int i = t->order[k]; VTreeRow *r = &t->rows[i]; float ry = origin + t->top[k];
         bool hover = pointer && g_cur->in.my >= ry && g_cur->in.my < ry+r->height;
+        char desc[128];snprintf(desc,sizeof(desc),"階層%d、%s",r->depth+1,r->chosen?"選択中":"未選択");
+        float cut=r->child>=0?fminf(w,fminf(r->depth*16.f,w*.45f)+25):0;
+        bool ax_move=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,1),r->label,desc,x+cut,ry,w-cut,r->height,active);
+        bool ax_open=r->child>=0&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,2),
+          filtered?"検索による展開":r->open?"枝を閉じる":"枝を開く",r->label,x,ry,cut,r->height,active&&!filtered);
+        if(ax_move)vt_choose(t,i,false,false);
+        if(ax_open){vt_choose(t,i,false,false);r->open=!r->open;t->dirty=true;}
         if (hover && g_cur->in.clicked) {
             vt_choose(t,i,g_cur->in.mod_shift,g_cur->in.mod_ctrl);
             if (r->child >= 0 && !filtered && g_cur->in.mx < x + 22 + fminf((float)r->depth*16, w*.45f)) {

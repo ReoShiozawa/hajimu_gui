@@ -15,5 +15,8 @@ static void check_sheet_view(void){
     assert(now>old&&fabs((mx-GUI_PADDING-nx)/now-wx)<1e-9&&fabs((my-ny)/now-wy)<1e-9);
     SvLine huge={-1000000,-1000000,1000000,1000000,1},clipped;
     assert(sv_clip(&huge,0,0,10,10,&clipped)&&fabs(clipped.x1)<1e-8&&fabs(clipped.x2-10)<1e-8);
+    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("sheet-native"),s->handle,0,0,6);
+    gui_nav_begin();fn_sv_draw(3,draw);gui_nav_end();
+    assert(p->zoom==1&&p->panx==0&&p->pany==0&&!g_cur->in.accessibility_press);
     assert(fn_sv_release(1,&id).boolean);
 }
