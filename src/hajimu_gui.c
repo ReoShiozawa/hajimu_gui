@@ -340,6 +340,9 @@ typedef struct {
     uint32_t table_edit_id;
     char table_edit_name[96];
     bool table_edit_invalid,table_edit_seen;
+    int dock_handle,dock_slot,dock_outer_scope;
+    GuiLayout dock_outer_layout;
+    float dock_x,dock_y,dock_w,dock_h;
 
     int  win_w, win_h;          /* ウィンドウ論理サイズ             */
     int  fb_w,  fb_h;           /* フレームバッファサイズ           */
@@ -1394,6 +1397,7 @@ static void gui_focus_capture(float x, float y, float w, float h) {
 static void vtb_edit_end(uint32_t next_focus);
 static void gui_nav_begin(void) {
     g_cur->table_edit_seen=false;
+    g_cur->dock_handle=0;g_cur->dock_slot=-1;
 #ifdef __APPLE__
     hjp_accessibility_begin(g_cur->window);
 #endif
@@ -25162,6 +25166,7 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
 #include "hjp_file_picker.h"
 #include "hjp_keyframes.h"
 #include "hjp_pixel_pane.h"
+#include "hjp_dock_workspace.h"
 
 /* 現在の論理寸法・親clip・物理ピクセルを分けて返し、縦長の画面でも
  * アプリが1列/2列の選択を自分で行えるようにする。 */
@@ -25185,7 +25190,10 @@ static Value fn_display_density(int argc,Value*argv){
 
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_vtable_begin_edit || fn == fn_vtable_cancel_edit ||
+    return fn == fn_dock_create || fn == fn_dock_release || fn == fn_dock_set || fn == fn_dock_state ||
+        fn == fn_dock_apply || fn == fn_dock_undo || fn == fn_dock_start || fn == fn_dock_end ||
+        fn == fn_dock_child_start || fn == fn_dock_child_end ||
+        fn == fn_vtable_begin_edit || fn == fn_vtable_cancel_edit ||
         fn == fn_pixel_upload || fn == fn_pixel_draw || fn == fn_pixel_release || fn == fn_pixel_context ||
         fn == fn_kf_create || fn == fn_kf_release || fn == fn_kf_set || fn == fn_kf_undo ||
         fn == fn_kf_seek || fn == fn_kf_step || fn == fn_kf_state || fn == fn_kf_values || fn == fn_kf_draw ||
@@ -25224,6 +25232,16 @@ HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value
 static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
 static HajimuPluginFunc gui_functions[] = {
+    {"ドック配置作成",fn_dock_create,1,1},
+    {"ドック配置解放",fn_dock_release,1,1},
+    {"ドックペイン設定",fn_dock_set,5,5},
+    {"ドック配置状態",fn_dock_state,1,1},
+    {"ドック配置適用",fn_dock_apply,2,2},
+    {"ドック配置履歴",fn_dock_undo,2,2},
+    {"ドック開始",fn_dock_start,3,3},
+    {"ドック終了",fn_dock_end,1,1},
+    {"ドック子開始",fn_dock_child_start,2,2},
+    {"ドック子終了",fn_dock_child_end,1,1},
     {"画素パネル更新",fn_pixel_upload,5,5},
     {"画素パネル描画",fn_pixel_draw,3,3},
     {"画素パネル解放",fn_pixel_release,1,1},

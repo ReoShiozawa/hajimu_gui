@@ -4,6 +4,8 @@
 
 | 項目 | 検証 |
 |---|---|
+| ドック配置 | 左右上下中央タブ、実子領域、合成ドラッグによるゾーン移動・Undo、狭幅タブ縮退、既存直線のAA消失を実画素で回帰。 |
+| 画素パネル | 3D/2Dの独立GLコンテキストとGUIの同一フレーム反復、選択/画素・スクショ・子ペインの実画像。同期CPU転送。 |
 | 仮想ツリー | 1万行の可視化・画面外のキー操作・絞込・複数選択、5万行上限。 |
 | 仮想表 | 1万行の数値順・スクロール・矩形範囲、CSV、5千行実行例。セル直接編集・数値式・日本語確定・旧IME遅延/外部セル更新競合の拒否、Esc取消を合成試験。 |
 | コマンド | 200件の登録、競合、日英検索、ネイティブ候補。 |
@@ -26,6 +28,7 @@ hajimu tests/test_inspector_edit.jp
 hajimu tests/test_node_graph.jp
 hajimu tests/test_sheet_view.jp
 hajimu tests/test_keyframes.jp
+hajimu tests/test_dock_workspace.jp
 hajimu tests/test_file_picker_contract.jp
 hajimu tests/test_api_status.jp
 ```

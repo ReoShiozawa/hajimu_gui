@@ -1187,7 +1187,7 @@ static void hjp__expandStroke(Hjpcontext *ctx, float w, float fringe, int lineCa
         path->fill = path->stroke = NULL;
         path->nfill = path->nstroke = 0;
         if (path->count >= 2)
-            required += (size_t)path->count * 2 + (path->closed ? 2 : 0);
+            required += (size_t)path->count * 2 + (path->closed ? 2 : (aa && lineCap == HJP_BUTT ? 4 : 0));
     }
     if (required > INT_MAX || !hjp__reserveVerts(ctx, (int)required)) return;
 
@@ -1201,7 +1201,7 @@ static void hjp__expandStroke(Hjpcontext *ctx, float w, float fringe, int lineCa
         int s = closed ? 0 : 1;
         int e = closed ? npts : npts - 1;
         /* Cap + body + cap */
-        int nverts = (e - s) * 2 + (closed ? 2 : 4);
+        int nverts = (e - s) * 2 + (closed ? 2 : 4 + (aa && lineCap == HJP_BUTT ? 4 : 0));
         path->stroke = hjp__allocVerts(ctx, nverts);
         if (!path->stroke) continue;
         Hjpvertex *dst = path->stroke;
@@ -1214,14 +1214,20 @@ static void hjp__expandStroke(Hjpcontext *ctx, float w, float fringe, int lineCa
             hjp__normalize(&dx, &dy);
             float dlx = dy, dly = -dx;
             if (lineCap == HJP_BUTT) {
-                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw, pts[0].y + dly*lw, 0.0f, aa?0.0f:0.5f);
-                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw, pts[0].y - dly*lw, 1.0f, aa?0.0f:0.5f);
+                /* butt端のAAは外側に半fringeだけ伸ばした透明頂点と
+                 * 実端の不透明頂点を作る。2点の線でも内部のalphaをゼロにしない。 */
+                if (aa) {
+                    hjp__vset(&dst[ndst++], pts[0].x + dlx*lw - dx*fringe*0.5f, pts[0].y + dly*lw - dy*fringe*0.5f, 0.0f, 0.0f);
+                    hjp__vset(&dst[ndst++], pts[0].x - dlx*lw - dx*fringe*0.5f, pts[0].y - dly*lw - dy*fringe*0.5f, 1.0f, 0.0f);
+                }
+                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw, pts[0].y + dly*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw, pts[0].y - dly*lw, 1.0f, 1.0f);
             } else if (lineCap == HJP_SQUARE) {
-                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw - dx*lw, pts[0].y + dly*lw - dy*lw, 0.0f, 0.5f);
-                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw - dx*lw, pts[0].y - dly*lw - dy*lw, 1.0f, 0.5f);
+                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw - dx*lw, pts[0].y + dly*lw - dy*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw - dx*lw, pts[0].y - dly*lw - dy*lw, 1.0f, 1.0f);
             } else { /* HJP_ROUND - simplified */
-                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw, pts[0].y + dly*lw, 0.0f, 0.5f);
-                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw, pts[0].y - dly*lw, 1.0f, 0.5f);
+                hjp__vset(&dst[ndst++], pts[0].x + dlx*lw, pts[0].y + dly*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[0].x - dlx*lw, pts[0].y - dly*lw, 1.0f, 1.0f);
             }
         }
 
@@ -1237,8 +1243,8 @@ static void hjp__expandStroke(Hjpcontext *ctx, float w, float fringe, int lineCa
             hjp__normalize(&dx, &dy);
             float dlx = dy, dly = -dx;
             (void)lineJoin;
-            hjp__vset(&dst[ndst++], pts[j1].x + dlx*lw, pts[j1].y + dly*lw, 0.0f, 0.5f);
-            hjp__vset(&dst[ndst++], pts[j1].x - dlx*lw, pts[j1].y - dly*lw, 1.0f, 0.5f);
+            hjp__vset(&dst[ndst++], pts[j1].x + dlx*lw, pts[j1].y + dly*lw, 0.0f, 1.0f);
+            hjp__vset(&dst[ndst++], pts[j1].x - dlx*lw, pts[j1].y - dly*lw, 1.0f, 1.0f);
         }
 
         /* End cap */
@@ -1249,19 +1255,23 @@ static void hjp__expandStroke(Hjpcontext *ctx, float w, float fringe, int lineCa
             hjp__normalize(&dx, &dy);
             float dlx = dy, dly = -dx;
             if (lineCap == HJP_BUTT) {
-                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw, pts[last].y + dly*lw, 0.0f, aa?0.0f:0.5f);
-                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw, pts[last].y - dly*lw, 1.0f, aa?0.0f:0.5f);
+                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw, pts[last].y + dly*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw, pts[last].y - dly*lw, 1.0f, 1.0f);
+                if (aa) {
+                    hjp__vset(&dst[ndst++], pts[last].x + dlx*lw + dx*fringe*0.5f, pts[last].y + dly*lw + dy*fringe*0.5f, 0.0f, 0.0f);
+                    hjp__vset(&dst[ndst++], pts[last].x - dlx*lw + dx*fringe*0.5f, pts[last].y - dly*lw + dy*fringe*0.5f, 1.0f, 0.0f);
+                }
             } else if (lineCap == HJP_SQUARE) {
-                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw + dx*lw, pts[last].y + dly*lw + dy*lw, 0.0f, 0.5f);
-                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw + dx*lw, pts[last].y - dly*lw + dy*lw, 1.0f, 0.5f);
+                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw + dx*lw, pts[last].y + dly*lw + dy*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw + dx*lw, pts[last].y - dly*lw + dy*lw, 1.0f, 1.0f);
             } else {
-                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw, pts[last].y + dly*lw, 0.0f, 0.5f);
-                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw, pts[last].y - dly*lw, 1.0f, 0.5f);
+                hjp__vset(&dst[ndst++], pts[last].x + dlx*lw, pts[last].y + dly*lw, 0.0f, 1.0f);
+                hjp__vset(&dst[ndst++], pts[last].x - dlx*lw, pts[last].y - dly*lw, 1.0f, 1.0f);
             }
         } else {
             /* Close loop */
-            hjp__vset(&dst[ndst++], dst[0].x, dst[0].y, 0.0f, 0.5f);
-            hjp__vset(&dst[ndst++], dst[1].x, dst[1].y, 1.0f, 0.5f);
+            hjp__vset(&dst[ndst++], dst[0].x, dst[0].y, 0.0f, 1.0f);
+            hjp__vset(&dst[ndst++], dst[1].x, dst[1].y, 1.0f, 1.0f);
         }
 
         path->nstroke = ndst;
