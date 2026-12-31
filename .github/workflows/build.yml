@@ -129,6 +129,10 @@ jobs:
         shell: msys2 {0}
         run: sh tests/check-files.sh
 
+      - name: macOS Cocoa文書・IME/AXとリソース寿命の回帰検査
+        if: runner.os == 'macOS'
+        run: sh tests/check-macos-lifetime.sh
+
       - name: macOSネイティブ操作の回帰検査
         if: runner.os == 'macOS'
         run: CONTROL_SANITIZE=1 CONTROL_ALLOW_UNSUPPORTED_GL=1 HAJIMU_INCLUDE=include sh tests/check-application-controls.sh
