@@ -13,6 +13,11 @@
 #ifdef __linux__
 
 #include "hjp_platform.h"
+#include <spawn.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <fcntl.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -32,7 +37,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
-#include <unistd.h>
 #include <pthread.h>
 #include <dlfcn.h>
 #include <limits.h>
@@ -965,5 +969,43 @@ unsigned char *hjp_image_load_mem(const unsigned char *data, int ndata,
 }
 
 void hjp_image_free(unsigned char *pixels) { free(pixels); }
+
+
+int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path){
+    (void)window;*path=NULL;
+    /* zenityにargvを渡すだけ。シェル展開・パスの固定長切捨ては避ける。 */
+    char filter[320]="--file-filter=Files |";size_t len=strlen(filter);
+    for(int i=0;i<count;i++){int n=snprintf(filter+len,sizeof(filter)-len," *.%s",extension[i]);if(n<0||(size_t)n>=sizeof(filter)-len)return -1;len+=(size_t)n;}
+    char *args[8]={"zenity","--file-selection",NULL};int n=2;
+    if(mode==1){args[n++]="--save";args[n++]="--confirm-overwrite";}
+    if(mode==2)args[n++]="--directory";else if(count)args[n++]=filter;
+    args[n]=NULL;int fd[2];
+    if(pipe(fd)!=0)return -1;
+    if(fcntl(fd[0],F_SETFD,FD_CLOEXEC)<0||fcntl(fd[1],F_SETFD,FD_CLOEXEC)<0){close(fd[0]);close(fd[1]);return -1;}
+    posix_spawn_file_actions_t actions;
+    if(posix_spawn_file_actions_init(&actions)!=0){close(fd[0]);close(fd[1]);return -1;}
+    int error=posix_spawn_file_actions_adddup2(&actions,fd[1],STDOUT_FILENO);
+    if(!error)error=posix_spawn_file_actions_addclose(&actions,fd[0]);
+    if(!error)error=posix_spawn_file_actions_addclose(&actions,fd[1]);
+    pid_t child=0;extern char **environ;
+    if(!error)error=posix_spawnp(&child,"zenity",&actions,NULL,args,environ);
+    posix_spawn_file_actions_destroy(&actions);close(fd[1]);
+    if(error){close(fd[0]);return -1;}
+    char *result=malloc(32769);size_t size=0;bool overflow=!result;char block[1024];ssize_t got;
+    do{got=read(fd[0],block,sizeof(block));if(got>0){
+      if(!overflow&&size+(size_t)got<=32768){memcpy(result+size,block,(size_t)got);size+=(size_t)got;}
+      else overflow=true;
+    }}while(got>0||(got<0&&errno==EINTR));
+    if(got<0)overflow=true;close(fd[0]);int status=0;pid_t waited;
+    do{waited=waitpid(child,&status,0);}while(waited<0&&errno==EINTR);
+    int code=-1;
+    if(waited==child&&WIFEXITED(status)){
+        if(WEXITSTATUS(status)==1)code=0;
+        else if(!WEXITSTATUS(status)&&!overflow&&size>1&&result[size-1]=='\n'){
+            result[--size]=0;
+            if(!memchr(result,0,size)&&!memchr(result,'\n',size)){*path=result;result=NULL;code=1;}
+        }
+    }free(result);return code;
+}
 
 #endif /* __linux__ */

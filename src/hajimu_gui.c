@@ -25148,8 +25148,10 @@ static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_inspector_edit.h"
 #include "hjp_node_graph.h"
 #include "hjp_sheet_view.h"
+#include "hjp_file_picker.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"ネイティブファイルダイアログ",fn_native_picker,1,2},
     {"図面ビュー作成",fn_sv_create,1,1},
     {"図面ビュー解放",fn_sv_release,1,1},
     {"図面ビュー頁",fn_sv_page,2,2},

@@ -1561,3 +1561,34 @@ unsigned char *hjp_image_load_mem(const unsigned char *data, int ndata, int *w, 
 void hjp_image_free(unsigned char *pixels) {
     free(pixels);
 }
+
+
+int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path){
+    (void)window;*path=NULL;
+    if(![NSThread isMainThread])return -1;
+    @autoreleasepool {
+        NSSavePanel *panel;
+        if(mode==1){
+            panel=[NSSavePanel savePanel];
+            panel.canCreateDirectories=YES;
+        }else{
+            NSOpenPanel *op=[NSOpenPanel openPanel];
+            op.canChooseFiles=mode==0;op.canChooseDirectories=mode==2;op.allowsMultipleSelection=NO;
+            panel=op;
+        }
+        if(!panel)return -1;
+        if(count&&mode!=2){
+            NSMutableArray<NSString*> *types=[NSMutableArray arrayWithCapacity:count];
+            for(int i=0;i<count;i++){NSString *ext=[NSString stringWithUTF8String:extension[i]];if(!ext)return -1;[types addObject:ext];}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            panel.allowedFileTypes=types;
+#pragma clang diagnostic pop
+        }
+        /* NSSavePanelの標準上書き確認をそのまま利用する。ファイルは開かない。 */
+        if([panel runModal]!=NSModalResponseOK)return 0;
+        const char *utf8=panel.URL.path.UTF8String;
+        if(!utf8)return -1;
+        *path=strdup(utf8);return *path?1:-1;
+    }
+}

@@ -281,6 +281,11 @@ bool hjp_accessibility_text(HjpWindow *window, uint32_t id, const char *name, co
     bool enabled, bool focused, bool secure, bool multiline);
 #endif
 
+/* ファイル選択だけを実行。mode 0=開く 1=保存 2=フォルダ。
+ * 返り値1=選択(UTF-8パスはmalloc所有)、0=取消、-1=バックエンド失敗。
+ * extensionは英数字の拡張子、呼出側で検証済み。 */
+int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path);
+
 /* --- キーボード状態 --- */
 const uint8_t *hjp_get_keyboard_state(int *numkeys);
 uint32_t hjp_get_mouse_state(int *x, int *y);

@@ -6,6 +6,9 @@ static pid_t control_waitpid(pid_t pid, int *status, int flags);
 static int control_kill(pid_t group, int signal);
 #define HJP_TASK_WAITPID control_waitpid
 #define HJP_TASK_KILL control_kill
+#include "../src/hjp_platform.h"
+static int control_choose(HjpWindow *window,int mode,const char*const*ext,int count,char**path);
+#define HJP_GUI_FILE_PICKER control_choose
 #include "../src/hajimu_gui.c"
 #include "../src/hjp_native_queue.h"
 #include <assert.h>
@@ -2409,6 +2412,7 @@ static void check_virtual_rows(void) {
 #include "inspector_native.inc"
 #include "node_graph_native.inc"
 #include "sheet_view_native.inc"
+#include "file_picker_native.inc"
 
 int main(void) {
     /* 仮想macOSのソフトウェアGLは2.1止まりの場合がある。実装失敗と区別する。 */
@@ -2475,6 +2479,7 @@ int main(void) {
     check_inspector_edit();
     check_node_graph();
     check_sheet_view();
+    check_file_picker();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();

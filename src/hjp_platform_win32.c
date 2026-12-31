@@ -34,6 +34,8 @@
 #include <windowsx.h>
 #include <GL/gl.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <shlobj.h>
 #include <imm.h>
 #include <math.h>
 
@@ -62,6 +64,8 @@ static int hjp_window_serial;
 #  pragma comment(lib, "user32.lib")
 #  pragma comment(lib, "shell32.lib")
 #  pragma comment(lib, "kernel32.lib")
+#  pragma comment(lib, "comdlg32.lib")
+#  pragma comment(lib, "ole32.lib")
 #  pragma comment(lib, "imm32.lib")
 #endif
 
@@ -1205,5 +1209,40 @@ unsigned char *hjp_image_load_mem(const unsigned char *data, int ndata,
 }
 
 void hjp_image_free(unsigned char *pixels) { free(pixels); }
+
+
+int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path){
+    *path=NULL;
+    wchar_t *buffer=calloc(32768,sizeof(wchar_t));if(!buffer)return -1;
+    int status=-1;
+    if(mode==2){
+        /* SHBrowseForFolderWは従来APIで、MAX_PATH超の取得は保証しない。 */
+        BROWSEINFOW info={0};info.hwndOwner=window?window->hwnd:NULL;
+        info.ulFlags=BIF_RETURNONLYFSDIRS;LPITEMIDLIST item=SHBrowseForFolderW(&info);
+        if(!item)status=0;else{if(SHGetPathFromIDListW(item,buffer))status=1;CoTaskMemFree(item);}
+    }else{
+        wchar_t filter[256]={0};size_t at=0;
+        /* Win32フィルタはname NUL mask NUL NUL の配列。 */
+        const wchar_t *label=count?L"Files":L"All files";
+        while(*label)filter[at++]=*label++;at++;
+        if(!count){filter[at++]=L'*';filter[at++]=L'.';filter[at++]=L'*';}
+        else for(int i=0;i<count;i++){
+            if(i)filter[at++]=L';';filter[at++]=L'*';filter[at++]=L'.';
+            for(const char*p=extension[i];*p;p++)filter[at++]=(wchar_t)(unsigned char)*p;
+        }
+        OPENFILENAMEW dialog={0};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window?window->hwnd:NULL;
+        dialog.lpstrFilter=filter;dialog.nFilterIndex=1;dialog.lpstrFile=buffer;dialog.nMaxFile=32768;
+        dialog.Flags=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|(mode==1?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+        wchar_t def[16]={0};if(mode==1&&count){for(int i=0;extension[0][i];i++)def[i]=(wchar_t)(unsigned char)extension[0][i];dialog.lpstrDefExt=def;}
+        BOOL picked=mode==1?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog);
+        status=picked?1:(CommDlgExtendedError()==0?0:-1);
+    }
+    if(status==1){
+        int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,buffer,-1,NULL,0,NULL,NULL);
+        if(size<=0||!(*path=malloc((size_t)size)))status=-1;
+        else if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,buffer,-1,*path,size,NULL,NULL)){free(*path);*path=NULL;status=-1;}
+    }
+    free(buffer);return status;
+}
 
 #endif /* _WIN32 */
