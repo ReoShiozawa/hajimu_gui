@@ -25147,8 +25147,18 @@ static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_action_search.h"
 #include "hjp_inspector_edit.h"
 #include "hjp_node_graph.h"
+#include "hjp_sheet_view.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"図面ビュー作成",fn_sv_create,1,1},
+    {"図面ビュー解放",fn_sv_release,1,1},
+    {"図面ビュー頁",fn_sv_page,2,2},
+    {"図面ビューカメラ",fn_sv_camera,4,4},
+    {"図面ビュー座標",fn_sv_transform,6,6},
+    {"図面ビュー状態",fn_sv_state,1,1},
+    {"図面ビュー選択",fn_sv_select,2,2},
+    {"図面ビュー端点",fn_sv_snap,4,4},
+    {"図面ビュー描画",fn_sv_draw,3,3},
     {"ノード図作成",fn_ng_create,2,2},
     {"ノード図解放",fn_ng_release,1,1},
     {"ノード図接続",fn_ng_link,3,3},
