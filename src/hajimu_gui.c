@@ -322,11 +322,19 @@ typedef struct {
     bool child;
 } GuiScrollState;
 
+/* GLテクスチャの所有権はGUIアプリ/context単位。 */
+typedef struct {
+    char id[128];
+    int image,width,height,last_draw;
+    double revision;
+} GuiPixelPane;
+
 typedef struct {
     HjpWindow   *window;
     HjpGLContext  gl;
     Hjpcontext   *vg;
     int           font_id;
+    GuiPixelPane pixel_panes[8];
 
     int  win_w, win_h;          /* ウィンドウ論理サイズ             */
     int  fb_w,  fb_h;           /* フレームバッファサイズ           */
@@ -2049,6 +2057,9 @@ static Value fn_draw_loop(int argc, Value *argv) {
             hjpFillColor(app->vg, TH_TEXT);
             hjpText(app->vg, app->win_w * 0.5f, app->win_h * 0.5f, "終了処理中", NULL);
         } else hajimu_call(&callback, 0, NULL);
+        /* コールバックが別エンジンのGLコンテキストを使用しても、
+         * このアプリの描画とスクリーンショットを必ず自身のコンテキストに戻す。 */
+        hjp_gl_make_current(app->window, app->gl);
         /* OSの閉じる操作より前の入力をモデルへ反映してから保存確認を行う。 */
         if (app->os_close_pending && app->running) {
             app->os_close_pending = false;
@@ -2097,6 +2108,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
             break;
         }
 
+        hjp_gl_make_current(app->window, app->gl);
         gui_combo_draw();
         /* ── ツールチップ描画 ── */
         if (app->tooltip_show && app->tooltip[0]) {
@@ -2156,6 +2168,7 @@ static Value fn_draw_loop(int argc, Value *argv) {
             }
         }
 
+        hjp_gl_make_current(app->window, app->gl);
         g_cur = NULL;
 
         /* ── フレーム終了 ── */
@@ -2272,6 +2285,7 @@ static Value fn_app_quit(int argc, Value *argv) {
     app->text_buf_count = 0;
     hjp_tasks_close(app);
 
+    if (app->window && app->gl) hjp_gl_make_current(app->window, app->gl);
     if (app->vg) { hjpDeleteGL3(app->vg); app->vg = NULL; }
     if (app->gl) { hjp_gl_delete_context(app->gl); app->gl = NULL; }
     if (app->window) { hjp_window_destroy(app->window); app->window = NULL; }
@@ -25133,6 +25147,7 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
 #include "hjp_sheet_view.h"
 #include "hjp_file_picker.h"
 #include "hjp_keyframes.h"
+#include "hjp_pixel_pane.h"
 
 /* 現在の論理寸法・親clip・物理ピクセルを分けて返し、縦長の画面でも
  * アプリが1列/2列の選択を自分で行えるようにする。 */
@@ -25156,7 +25171,8 @@ static Value fn_display_density(int argc,Value*argv){
 
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_kf_create || fn == fn_kf_release || fn == fn_kf_set || fn == fn_kf_undo ||
+    return fn == fn_pixel_upload || fn == fn_pixel_draw || fn == fn_pixel_release || fn == fn_pixel_context ||
+        fn == fn_kf_create || fn == fn_kf_release || fn == fn_kf_set || fn == fn_kf_undo ||
         fn == fn_kf_seek || fn == fn_kf_step || fn == fn_kf_state || fn == fn_kf_values || fn == fn_kf_draw ||
         fn == fn_display_environment || fn == fn_display_density ||
         fn == fn_vtree_create || fn == fn_vtree_release || fn == fn_vtree_open ||
@@ -25193,6 +25209,10 @@ HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value
 static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
 static HajimuPluginFunc gui_functions[] = {
+    {"画素パネル更新",fn_pixel_upload,5,5},
+    {"画素パネル描画",fn_pixel_draw,3,3},
+    {"画素パネル解放",fn_pixel_release,1,1},
+    {"GUI描画コンテキスト復帰",fn_pixel_context,0,0},
     {"時間軸作成",fn_kf_create,2,2},
     {"時間軸解放",fn_kf_release,1,1},
     {"時間軸キー設定",fn_kf_set,4,4},
