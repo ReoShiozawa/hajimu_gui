@@ -144,7 +144,9 @@ static Value fn_action_results_draw(int argc,Value*argv){
     for(int k=(int)fmax(0,floor((cy-origin)/46));visible&&k<n&&origin+k*46<cy+ch;k++){
         int i=rows[k];float ry=origin+k*46;
         bool hover=active&&gui_hit(g_cur->in.mx,g_cur->in.my,cx,cy,cw,ch)&&g_cur->in.my>=ry&&g_cur->in.my<ry+46;
-        if(hover&&g_cur->in.clicked){current=k;if(gui_action_allowed(i))g_cur->actions[i].pending=true;}
+        uint32_t id=collection_ax_id(gui_hash(argv[1].string.data),0,(int)(gui_hash(g_cur->actions[i].id)&0x7fffffff),0,5);
+        bool ax_press=collection_ax(id,g_cur->actions[i].label,gui_action_allowed(i)?g_cur->actions[i].shortcut:g_cur->actions[i].reason,x,ry,w,46,gui_action_allowed(i));
+        if(ax_press||(hover&&g_cur->in.clicked)){current=k;if(gui_action_allowed(i))g_cur->actions[i].pending=true;}
         VTreeRow row={.label=g_cur->actions[i].label,.detail=gui_action_allowed(i)?g_cur->actions[i].shortcut:g_cur->actions[i].reason,.height=46,.child=-1};
         vt_draw_row(&row,current==k,hover,false,x,ry,w);
     }

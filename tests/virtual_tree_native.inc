@@ -59,6 +59,14 @@ static void check_virtual_tree(void) {
     frame(false,false,500);g_cur->in.key_end=true;g_cur->in.mod_shift=true;gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
     assert(t->chosen_count==2&&t->rows[9999].chosen&&t->rows[10000].chosen);
     frame(false,false,500);g_cur->in.last_key=' ';gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();assert(t->chosen_count==1&&!t->rows[10000].chosen);
+    /* AXの可視行押下から実選択に配送、同フレームで消費。 */
+    sel[1]=hajimu_number(0);fn_vtree_select(2,sel);
+    frame(false,false,500);gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
+    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("virtual-tree-test"),t->handle,1,0,1);
+    gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
+    assert(t->selected==1&&!g_cur->in.accessibility_press);
+    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("virtual-tree-test"),t->handle,10000,0,1);
+    gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();assert(t->selected==1);
     assert(fn_vtree_release(1,&handle).boolean && !fn_vtree_release(1,&handle).boolean);
     while (list.array.length < VT_ROWS) hajimu_array_push(&list,small);
     Value limit = fn_vtree_create(1,&list); assert(vt_lookup(limit) && vt_lookup(limit)->count == VT_ROWS);

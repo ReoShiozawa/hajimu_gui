@@ -1,0 +1,26 @@
+# 新しいGUI部品の検証範囲
+
+開発版の仮想ツリー、仮想表、コマンド候補、寸法編集、ノード図、図面ビューは、はじむ1.5.2 SDK（動作ABI）でソースビルドし、macOS arm64で公開のはじむAPIとネイティブ描画経路を検証しています。
+
+| 項目 | 検証 |
+|---|---|
+| 仮想ツリー | 1万行の可視化・画面外のキー操作・絞込・複数選択、5万行上限。 |
+| 仮想表 | 1万行の数値順・スクロール・矩形範囲、CSV、5千行実行例。 |
+| コマンド | 200件の登録、競合、日英検索、ネイティブ候補。 |
+| 寸法入力 | 式の構文・単位・世代、IME合成中の確定拒否（入力合成）。 |
+| ノード図 | 型と閉路の拒否、クリック接続、ドラッグ、履歴。 |
+| 図面ビュー | ポインター中心拡大、座標逆変換、端点、線分クリップ、選択同期。 |
+| アクセシビリティ | macOSの可視行、開閉、列見出し、セル、コマンド候補、図面の全体表示をAXButtonとして公開。ネイティブアクセスから既存UI処理へ押下を配送。非表示・disabled・モーダル背面を操作しない。 |
+
+```sh
+make HAJIMU_INCLUDE=/path/to/sdk
+make audit-check
+HAJIMU_INCLUDE=/path/to/sdk CONTROL_SANITIZE=1 sh tests/check-application-controls.sh
+hajimu tests/test_virtual_tree.jp
+hajimu tests/test_virtual_table.jp
+hajimu tests/test_inspector_edit.jp
+hajimu tests/test_node_graph.jp
+hajimu tests/test_sheet_view.jp
+```
+
+既存macOSのネイティブ試験はOS入力イベントを直接操作せず、GUIが受け取るフレーム入力を再現します。今回追加したAX押下テストもその方式であり、VoiceOverでの手動読み上げや実マウス/タッチの代替ではありません。可視要素をボタンとして公開する暫定対応で、ネイティブの階層化したAXOutline/AXTableや3D代替UIは未実装です。macOSの実IME、Windows/LinuxでのIME・支援技術・物理入力、モバイルのタッチ／画面回転、画面リーダー実機は別途必要です。スクリーンショットはサンプルの実行例の証拠で、全OS・全入力への合格判定ではありません。

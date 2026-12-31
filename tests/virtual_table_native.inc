@@ -26,6 +26,9 @@ static void check_virtual_table(void) {
     Value sort[]={id,hajimu_number(1),hajimu_bool(true)};assert(fn_vtable_sort(3,sort).boolean);
     vtb_project(t);assert(t->order[0]==9999&&t->order[t->count-1]==0);
     frame(false,false,500);gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->row==9998);
+    /* 可視の列見出しへのAX押下が整列方向を変える。 */
+    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("vtable-native"),t->handle,-1,0,3);
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->column==0&&!g_cur->in.accessibility_press);
     assert(fn_vtable_release(1,&id).boolean&&!vtb_get(id));
     g_cur->nav_enabled=false;g_cur->nav_focus=0;
 }
