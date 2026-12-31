@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     # Releaseは署名済みレジストリと同一の成果物から作成する。
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'migration/modeler-*' ]
   workflow_dispatch:
 
 permissions:
@@ -81,6 +81,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: make HAJIMU_INCLUDE=include
+
+      - name: 公開APIの固定返却検査
+        if: runner.os != 'Windows'
+        run: make audit-check
 
       - name: Hot reload lifecycle (macOS / Linux)
         if: runner.os != 'Windows'

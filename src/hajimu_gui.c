@@ -105,7 +105,8 @@
 #define GUI_MAX_MODALS       16
 #define GUI_PADDING         14.0f
 #define GUI_MARGIN           8.0f
-#define GUI_WIDGET_H        34.0f
+#define GUI_WIDGET_H        (g_touch_mode ? 44.0f : 34.0f)
+static bool g_touch_mode = false;
 #define GUI_BTN_RADIUS       6.0f
 #define GUI_CHECK_SIZE      20.0f
 #define GUI_RADIO_RADIUS    10.0f
@@ -117,9 +118,9 @@ static float g_custom_font_size = 0;
 #define GUI_FONT_SIZE       (g_custom_font_size > 0 ? g_custom_font_size : GUI_FONT_SIZE_DEFAULT)
 #define GUI_FONT_NAME       "noto-cjk"
 #define GUI_LABEL_W        130.0f    /* ラベル幅 (スライダー等) */
-#define GUI_INPUT_H         fmaxf(32.0f, GUI_FONT_SIZE * 1.4f + 8.0f)
+#define GUI_INPUT_H         fmaxf(g_touch_mode ? 44.0f : 32.0f, GUI_FONT_SIZE * 1.4f + 8.0f)
 #define GUI_INPUT_PAD        8.0f    /* 入力フィールド内余白 */
-#define GUI_COMBO_ITEM_H    fmaxf(28.0f, GUI_FONT_SIZE * 1.4f + 4.0f)
+#define GUI_COMBO_ITEM_H    fmaxf(g_touch_mode ? 44.0f : 28.0f, GUI_FONT_SIZE * 1.4f + 4.0f)
 #define GUI_MAX_TEXT_BUF   2048      /* 通常入力の初期容量 */
 #define GUI_TEXT_LIMIT    HJP_TEXT_DOCUMENT_LIMIT
 #ifndef HJP_GUI_TEXT_REALLOC
@@ -2510,7 +2511,7 @@ static Value fn_detail_row(int argc, Value *argv) {
     gui_pos(&x, &y, &w);
     w = fmaxf(0, w);
     bool has_detail = argv[2].string.data[0] != '\0';
-    float h = has_detail ? GUI_FONT_SIZE * 2.8f + 20 : GUI_FONT_SIZE * 1.4f + 16;
+    float h = fmaxf(g_touch_mode ? 44.0f : 0, has_detail ? GUI_FONT_SIZE * 2.8f + 20 : GUI_FONT_SIZE * 1.4f + 16);
     bool selected = argc > 3 && argv[3].type == VALUE_BOOL && argv[3].boolean;
     bool hov, pressed;
     bool clicked = gui_widget_logic(gui_hash(argv[0].string.data), x, y, w, h, &hov, &pressed);
@@ -2737,7 +2738,7 @@ static Value fn_button(int argc, Value *argv) {
     }
 
     /* 親領域から描画とクリック領域がはみ出さないようにする。 */
-    btn_w = fmaxf(0, fminf(btn_w, avail_w));
+    btn_w = fmaxf(0, fminf(fmaxf(g_touch_mode ? 44.0f : 0,btn_w), avail_w));
     bool previous_disabled = g_disabled;
     g_disabled = g_disabled || !enabled || btn_w <= 0;
     bool hov = false, pressed = false;
@@ -2815,7 +2816,7 @@ static bool gui_toggle_geometry(const char *label, float icon, float minimum_hei
         if (!gui_text_block_layout(label, &block, false, x, y, &measured, &lines)) return false;
         text_height = lines * block.line_height;
     }
-    float height = fmaxf(minimum_height, text_height);
+    float height = fmaxf(g_touch_mode ? 44.0f : 0, fmaxf(minimum_height, text_height));
     *out = (GuiToggleGeometry){x, y, fminf(width, icon + gap + measured), height, icon,
                               x + icon + gap, y + (height - text_height) * 0.5f, text_width, text_height};
     return true;
@@ -10298,7 +10299,7 @@ static Value fn_virtual_scroll(int argc, Value *argv) {
         isfinite(argv[0].number) && argv[0].number >= 0 && argv[0].number <= INT_MAX &&
         floor(argv[0].number) == argv[0].number && isfinite(argv[1].number) && argv[1].number >= 0) {
         int total = (int)argv[0].number;
-        double step = argv[1].number == 0 ? GUI_FONT_SIZE * 1.4f + 16 + GUI_MARGIN : argv[1].number;
+        double step = argv[1].number == 0 ? fmaxf(g_touch_mode ? 44.0f : 0, GUI_FONT_SIZE * 1.4f + 16) + GUI_MARGIN : argv[1].number;
         double height = step * total;
         /* 下流の配置はfloatなので、変換時の無限大も事前に拒否する。 */
         if (isfinite(height) && height <= FLT_MAX / 4 && step <= FLT_MAX / 4 &&
@@ -25124,9 +25125,55 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
     __hajimu_runtime = rt;
 }
 
+#include "hjp_virtual_tree.h"
+#include "hjp_virtual_table.h"
+#include "hjp_action_search.h"
+#include "hjp_inspector_edit.h"
+#include "hjp_node_graph.h"
+#include "hjp_sheet_view.h"
+#include "hjp_file_picker.h"
+
+/* 現在の論理寸法・親clip・物理ピクセルを分けて返し、縦長の画面でも
+ * アプリが1列/2列の選択を自分で行えるようにする。 */
+static Value fn_display_environment(int argc,Value*argv){
+    (void)argc;(void)argv;
+    if(!g_cur)return hajimu_null();
+    Value d=make_dict();
+    float x=g_cur->lay.x,y=g_cur->lay.y,w=g_cur->lay.w,h=(float)g_cur->win_h-y;
+    gui_visible_rect(&x,&y,&w,&h);
+    dict_set(&d,"幅",hajimu_number(g_cur->win_w));dict_set(&d,"高さ",hajimu_number(g_cur->win_h));
+    dict_set(&d,"物理幅",hajimu_number(g_cur->fb_w));dict_set(&d,"物理高さ",hajimu_number(g_cur->fb_h));
+    dict_set(&d,"DPI",hajimu_number(g_cur->px_ratio));dict_set(&d,"縦長",hajimu_bool(g_cur->win_h>g_cur->win_w));
+    Value rect=hajimu_array();hajimu_array_push(&rect,hajimu_number(x));hajimu_array_push(&rect,hajimu_number(y));
+    hajimu_array_push(&rect,hajimu_number(w));hajimu_array_push(&rect,hajimu_number(h));dict_set(&d,"可視領域",rect);
+    dict_set(&d,"タッチ用",hajimu_bool(g_touch_mode));return d;
+}
+static Value fn_display_density(int argc,Value*argv){
+    if(argc!=1||argv[0].type!=VALUE_BOOL)return hajimu_bool(false);
+    g_touch_mode=argv[0].boolean;return hajimu_bool(true);
+}
+
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_modal_reserve || fn == fn_text || fn == fn_heading || fn == fn_button ||
+    return fn == fn_display_environment || fn == fn_display_density ||
+        fn == fn_vtree_create || fn == fn_vtree_release || fn == fn_vtree_open ||
+        fn == fn_vtree_filter || fn == fn_vtree_multi || fn == fn_vtree_selection ||
+        fn == fn_vtree_mark || fn == fn_vtree_select || fn == fn_vtree_state ||
+        fn == fn_vtree_draw || fn == fn_vtable_create || fn == fn_vtable_release ||
+        fn == fn_vtable_sort || fn == fn_vtable_filter || fn == fn_vtable_set ||
+        fn == fn_vtable_value || fn == fn_vtable_select || fn == fn_vtable_columns ||
+        fn == fn_vtable_horizontal || fn == fn_vtable_state || fn == fn_vtable_row_at ||
+        fn == fn_vtable_csv || fn == fn_vtable_draw || fn == fn_action_batch ||
+        fn == fn_action_search || fn == fn_action_trigger || fn == fn_action_results_draw ||
+        fn == fn_inspect_expression || fn == fn_inspect_begin || fn == fn_inspect_input ||
+        fn == fn_inspect_commit || fn == fn_inspect_cancel || fn == fn_ng_create ||
+        fn == fn_ng_release || fn == fn_ng_link || fn == fn_ng_move ||
+        fn == fn_ng_undo || fn == fn_ng_state || fn == fn_ng_draw ||
+        fn == fn_sv_create || fn == fn_sv_release || fn == fn_sv_page ||
+        fn == fn_sv_camera || fn == fn_sv_transform || fn == fn_sv_select ||
+        fn == fn_sv_state || fn == fn_sv_snap || fn == fn_sv_draw ||
+        fn == fn_native_picker ||
+        fn == fn_modal_reserve || fn == fn_text || fn == fn_heading || fn == fn_button ||
         fn == fn_ellipsis_text || fn == fn_detail_row || fn == fn_small_button ||
         fn == fn_async_exec || fn == fn_task_progress || fn == fn_task_cancel ||
         fn == fn_task_state || fn == fn_task_release || fn == fn_task_notify || fn == fn_task_output || fn == fn_close_state || fn == fn_input_state ||
@@ -25142,15 +25189,9 @@ HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value
 /* 関数テーブル */
 static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
-#include "hjp_virtual_tree.h"
-#include "hjp_virtual_table.h"
-#include "hjp_action_search.h"
-#include "hjp_inspector_edit.h"
-#include "hjp_node_graph.h"
-#include "hjp_sheet_view.h"
-#include "hjp_file_picker.h"
-
 static HajimuPluginFunc gui_functions[] = {
+    {"表示環境",fn_display_environment,0,0},
+    {"タッチ用寸法",fn_display_density,1,1},
     {"ネイティブファイルダイアログ",fn_native_picker,1,2},
     {"図面ビュー作成",fn_sv_create,1,1},
     {"図面ビュー解放",fn_sv_release,1,1},
@@ -26588,10 +26629,24 @@ static Value fn_api_status(int argc, Value *argv) {
             state = "部分対応"; reason = "POSIX/Windowsプロセスタスク・出力/進捗IPC・GUI内終了待機。ループ外破棄は同期、任意関数/標準入力送信/WindowsのKaname実操作は未完了";
         } else if (found->fn == fn_a11y_name || found->fn == fn_a11y_desc || found->fn == fn_a11y_role || found->fn == fn_sr_announce) {
             state = "部分対応"; reason = "macOSの基本部品と通常入力欄の編集/選択/フォーカス。外部AX・実読み上げ・テーブル/ツリー・他OSは未完了";
+        } else if (found->fn == fn_command_palette) {
+            state="部分対応"; reason="描画固定の候補。文字入力や選択はアクション候補描画を利用する";
+        } else if (found->fn == fn_node_editor) {
+            state="部分対応"; reason="旧版は静的描画のみ。実配線やドラッグはノード図描画を利用する";
+        } else if (found->fn == fn_3d_load_model || found->fn == fn_3d_draw_model) {
+            state="未実装"; reason="旧GUI側の3D処理は登録またはID返却だけ。実3D描画にはengine_3dが必要";
+        } else if (found->fn == fn_3d_viewport) {
+            state="部分対応"; reason="矩形の描画枠のみ。3D描画結果との共有コンテキスト接続は未対応";
+        } else if (found->fn == fn_native_picker) {
+            state="部分対応"; reason="Cocoa/Win32/Zenity実装・クロスビルド、入力/結果配送試験済み。OSの手動選択は未検証";
+        } else if (found->fn == fn_display_density) {
+            state="部分対応"; reason="主要部品の論理高さ44px対応。全タッチ入力・全ウィジェット・safe areaは未対応";
+        } else if (found->fn == fn_ng_draw || found->fn == fn_sv_draw || found->fn == fn_action_results_draw) {
+            state="部分対応"; reason="ネイティブ描画と合成入力試験済み。全OS操作/支援技術は未検証";
         } else if (found->fn == fn_vtable_draw) {
-            state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。セル直接入力・OSアクセシブル表は未対応";
+            state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。macOS可視セルAXボタン。直接入力・構造化AXTableは未対応";
         } else if (found->fn == fn_vtree_draw) {
-            state = "部分対応"; reason = "複数選択・可変高の階層仮想表示。OS支援技術のツリーロールは未対応";
+            state = "部分対応"; reason = "複数選択・可変高の階層仮想表示、macOS可視行AXボタン。構造化AXOutlineは未対応";
         } else if (found->fn == fn_focus_traversal) {
             state = "部分対応"; reason = "有効部品のTab移動と任意のID付き領域の縦移動、モーダル復帰、一覧/コンボのキー選択。未描画仮想行/全特殊部品/OS実操作は未完了";
         } else if (found->fn == fn_combobox) {

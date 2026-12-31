@@ -10,6 +10,8 @@
 | 寸法入力 | 式の構文・単位・世代、IME合成中の確定拒否（入力合成）。 |
 | ノード図 | 型と閉路の拒否、クリック接続、ドラッグ、履歴。 |
 | 図面ビュー | ポインター中心拡大、座標逆変換、端点、線分クリップ、選択同期。 |
+| 表示環境 | 現在の論理/物理寸法、DPI、向き、親clipの交差。タッチ寸法設定で主要ボタン/入力/一覧項目の高さ44px以上。狭い親幅は超えない。 |
+| ネイティブファイル選択 | Mac/Win/Linuxのソース実装・クロスリンク、モード/拡張子検査、合成の選択/取消/失敗。実パネルの手動操作は未確認。 |
 | アクセシビリティ | macOSの可視行、開閉、列見出し、セル、コマンド候補、図面の全体表示をAXButtonとして公開。ネイティブアクセスから既存UI処理へ押下を配送。非表示・disabled・モーダル背面を操作しない。 |
 
 ```sh
@@ -21,6 +23,10 @@ hajimu tests/test_virtual_table.jp
 hajimu tests/test_inspector_edit.jp
 hajimu tests/test_node_graph.jp
 hajimu tests/test_sheet_view.jp
+hajimu tests/test_file_picker_contract.jp
+hajimu tests/test_api_status.jp
 ```
 
 既存macOSのネイティブ試験はOS入力イベントを直接操作せず、GUIが受け取るフレーム入力を再現します。今回追加したAX押下テストもその方式であり、VoiceOverでの手動読み上げや実マウス/タッチの代替ではありません。可視要素をボタンとして公開する暫定対応で、ネイティブの階層化したAXOutline/AXTableや3D代替UIは未実装です。macOSの実IME、Windows/LinuxでのIME・支援技術・物理入力、モバイルのタッチ／画面回転、画面リーダー実機は別途必要です。スクリーンショットはサンプルの実行例の証拠で、全OS・全入力への合格判定ではありません。
+
+各開発ブランチの積層PRでもビルドと固定返却検査を実行するようCIを拡張しました。PRではリリース用の完全性確認ステップは実施しません。
