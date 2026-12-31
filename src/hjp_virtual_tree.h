@@ -7,11 +7,11 @@ enum { VT_SLOTS = 16, VT_ROWS = 50000, VT_LABEL_BYTES = 4096, VT_TEXT_BUDGET = 8
 typedef struct {
     char *label, *detail;
     int parent, child, next, depth, rank, height;
-    bool open, match;
+    bool open, match, chosen;
 } VTreeRow;
 typedef struct {
-    int handle, n, count, root, selected, drawn, scroll, anchor, intra;
-    bool dirty, reveal, restore;
+    int handle, n, count, root, selected, drawn, scroll, anchor, intra, range_anchor, chosen_count;
+    bool dirty, reveal, restore, multi;
     VTreeRow *rows;
     int *order, *top;  /* top[count] は全高。最大 50000 × 160 = 800万で float でも整数が正確。 */
     char *query;
@@ -78,7 +78,7 @@ static Value fn_vtree_create(int argc, Value *argv) {
     for (int i = 0; i < VT_SLOTS && !t; ++i) if (!vt_pool[i].handle) t = &vt_pool[i];
     if (!t) return hajimu_number(-1);
     int n = argv[0].array.length, capacity = n ? n : 1;
-    *t = (HjpVirtualTree){.n=n, .root=-1, .selected=-1, .anchor=-1, .dirty=true};
+    *t = (HjpVirtualTree){.n=n, .root=-1, .selected=-1, .anchor=-1, .range_anchor=-1, .dirty=true};
     t->rows = calloc((size_t)capacity, sizeof(*t->rows));
     t->order = malloc((size_t)capacity * sizeof(*t->order));
     t->top = malloc((size_t)(capacity + 1) * sizeof(*t->top));
@@ -133,6 +133,44 @@ static Value fn_vtree_filter(int argc, Value *argv) {
     }
     return hajimu_bool(true);
 }
+static void vt_choose(HjpVirtualTree *t,int row,bool extend,bool toggle) {
+    if(t->multi&&toggle&&row>=0){
+        VTreeRow*r=&t->rows[row]; r->chosen=!r->chosen;t->chosen_count+=r->chosen?1:-1;
+        t->range_anchor=row; t->selected=row;
+    } else if(t->multi&&extend&&row>=0&&t->range_anchor>=0&&t->rows[t->range_anchor].rank>=0){
+        int a=t->rows[t->range_anchor].rank,b=t->rows[row].rank;
+        if(a>b){int swap=a;a=b;b=swap;}
+        t->chosen_count=0;
+        for(int i=0;i<t->n;i++){int k=t->rows[i].rank;t->rows[i].chosen=k>=a&&k<=b;t->chosen_count+=t->rows[i].chosen;}
+        t->selected=row;
+    } else {
+        if(t->chosen_count==1 && t->selected>=0 && t->rows[t->selected].chosen)t->rows[t->selected].chosen=false;
+        else if(t->chosen_count)for(int i=0;i<t->n;i++)t->rows[i].chosen=false;
+        t->chosen_count=0;
+        if(row>=0){t->rows[row].chosen=true;t->chosen_count=1;}
+        t->range_anchor=t->selected=row;
+    }
+}
+static Value fn_vtree_multi(int argc,Value*argv){
+    HjpVirtualTree*t=argc==2?vt_lookup(argv[0]):NULL;
+    if(!t||argv[1].type!=VALUE_BOOL)return hajimu_bool(false);
+    if(t->multi!=argv[1].boolean){t->multi=argv[1].boolean;vt_choose(t,t->selected,false,false);}
+    return hajimu_bool(true);
+}
+static Value fn_vtree_selection(int argc,Value*argv){
+    HjpVirtualTree*t=argc==1?vt_lookup(argv[0]):NULL;Value out=hajimu_array();
+    if(t)for(int i=0;i<t->n;i++)if(t->rows[i].chosen)hajimu_array_push(&out,hajimu_number(i));
+    return out;
+}
+static Value fn_vtree_mark(int argc,Value*argv){
+    HjpVirtualTree*t=argc==3?vt_lookup(argv[0]):NULL;
+    if(!t||!t->multi||!vt_integer(argv[1],0,t->n-1)||!vt_text(argv[2],32))return hajimu_bool(false);
+    vt_project(t);int row=(int)argv[1].number;
+    if(t->rows[row].rank<0)return hajimu_bool(false);
+    const char*mode=argv[2].string.data;
+    if(strcmp(mode,"追加解除")&&strcmp(mode,"範囲")&&strcmp(mode,"単一"))return hajimu_bool(false);
+    vt_choose(t,row,!strcmp(mode,"範囲"),!strcmp(mode,"追加解除"));t->reveal=true;return hajimu_bool(true);
+}
 static Value fn_vtree_select(int argc, Value *argv) {
     HjpVirtualTree *t = argc == 2 ? vt_lookup(argv[0]) : NULL;
     if (!t || !vt_integer(argv[1], -1, t->n-1)) return hajimu_bool(false);
@@ -143,7 +181,7 @@ static Value fn_vtree_select(int argc, Value *argv) {
         for (int p = t->rows[row].parent; p >= 0; p = t->rows[p].parent)
             if (!t->rows[p].open) { t->rows[p].open = true; t->dirty = true; }
     }
-    t->selected = row; t->reveal = row >= 0; return hajimu_bool(true);
+    vt_project(t); vt_choose(t,row,false,false); t->reveal = row >= 0; return hajimu_bool(true);
 }
 static Value fn_vtree_state(int argc, Value *argv) {
     HjpVirtualTree *t = argc == 1 ? vt_lookup(argv[0]) : NULL;
@@ -152,6 +190,7 @@ static Value fn_vtree_state(int argc, Value *argv) {
     dict_set(&d, "選択", hajimu_number(t->selected)); dict_set(&d, "全件", hajimu_number(t->n));
     dict_set(&d, "表示件数", hajimu_number(t->count)); dict_set(&d, "全高", hajimu_number(t->top[t->count]));
     dict_set(&d, "前回描画行数", hajimu_number(t->drawn)); dict_set(&d, "縦位置", hajimu_number(t->scroll));
+    dict_set(&d, "選択件数", hajimu_number(t->chosen_count));
     return d;
 }
 /* 選択を「表示中の順位」でなく元の行番号として保持する。
@@ -179,8 +218,13 @@ static void vt_keyboard(HjpVirtualTree *t, float page) {
             r->open = right; t->dirty = true;
         } else if (!right && r->parent >= 0) dest = t->rows[r->parent].rank;
         else if (right && cur + 1 < t->count && t->rows[t->order[cur+1]].parent == t->selected) dest = cur+1;
+    } else if(t->multi&&in->last_key==' '&&cur>=0){
+        vt_choose(t,t->selected,false,true);in->last_key=0;return;
     } else return;
-    if (dest >= 0 && dest < t->count) { t->selected = t->order[dest]; t->reveal = true; }
+    if (dest >= 0 && dest < t->count) {
+        int row=t->order[dest];if(row!=t->selected)vt_choose(t,row,in->mod_shift,false);
+        t->reveal = true;
+    }
 }
 static void vt_draw_row(const VTreeRow *r, bool selected, bool hover, bool opened,
                         float x, float y, float w) {
@@ -240,12 +284,17 @@ static Value fn_vtree_draw(int argc, Value *argv) {
         int i = t->order[k]; VTreeRow *r = &t->rows[i]; float ry = origin + t->top[k];
         bool hover = pointer && g_cur->in.my >= ry && g_cur->in.my < ry+r->height;
         if (hover && g_cur->in.clicked) {
-            t->selected = i;
+            vt_choose(t,i,g_cur->in.mod_shift,g_cur->in.mod_ctrl);
             if (r->child >= 0 && !filtered && g_cur->in.mx < x + 22 + fminf((float)r->depth*16, w*.45f)) {
                 r->open = !r->open; t->dirty = true;
             }
         }
-        vt_draw_row(r, i==t->selected, hover, filtered || r->open, x, ry, w); ++t->drawn;
+        vt_draw_row(r, r->chosen, hover, filtered || r->open, x, ry, w);
+        if(t->multi && i==t->selected && focus){
+            hjpBeginPath(g_cur->vg);hjpRect(g_cur->vg,x+1,ry+1,fmaxf(0,w-2),r->height-2);
+            hjpStrokeColor(g_cur->vg,TH_TEXT);hjpStrokeWidth(g_cur->vg,1);hjpStroke(g_cur->vg);
+        }
+        ++t->drawn;
     }
     if (visible && focus) {
         hjpBeginPath(g_cur->vg); hjpRect(g_cur->vg, cx+1, cy+1, fmaxf(0,cw-2), fmaxf(0,ch-2));

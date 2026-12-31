@@ -25147,6 +25147,9 @@ static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_action_search.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"仮想ツリー複数選択",fn_vtree_multi,2,2},
+    {"仮想ツリー選択一覧",fn_vtree_selection,1,1},
+    {"仮想ツリー選択変更",fn_vtree_mark,3,3},
     {"アクション一括登録",fn_action_batch,1,1},
     {"アクション候補",fn_action_search,1,1},
     {"アクション起動",fn_action_trigger,1,1},
@@ -26562,7 +26565,7 @@ static Value fn_api_status(int argc, Value *argv) {
         } else if (found->fn == fn_vtable_draw) {
             state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。セル直接入力・OSアクセシブル表は未対応";
         } else if (found->fn == fn_vtree_draw) {
-            state = "部分対応"; reason = "単一選択・可変高の階層仮想表示。OS支援技術のツリーロール、複数選択は未対応";
+            state = "部分対応"; reason = "複数選択・可変高の階層仮想表示。OS支援技術のツリーロールは未対応";
         } else if (found->fn == fn_focus_traversal) {
             state = "部分対応"; reason = "有効部品のTab移動と任意のID付き領域の縦移動、モーダル復帰、一覧/コンボのキー選択。未描画仮想行/全特殊部品/OS実操作は未完了";
         } else if (found->fn == fn_combobox) {
