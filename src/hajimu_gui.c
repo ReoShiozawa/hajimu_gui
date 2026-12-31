@@ -25146,8 +25146,16 @@ static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_virtual_table.h"
 #include "hjp_action_search.h"
 #include "hjp_inspector_edit.h"
+#include "hjp_node_graph.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"ノード図作成",fn_ng_create,2,2},
+    {"ノード図解放",fn_ng_release,1,1},
+    {"ノード図接続",fn_ng_link,3,3},
+    {"ノード図移動",fn_ng_move,4,4},
+    {"ノード図履歴",fn_ng_undo,2,2},
+    {"ノード図状態",fn_ng_state,1,1},
+    {"ノード図描画",fn_ng_draw,3,3},
     {"寸法式評価",fn_inspect_expression,2,2},
     {"寸法編集開始",fn_inspect_begin,7,7},
     {"寸法編集入力",fn_inspect_input,2,2},
