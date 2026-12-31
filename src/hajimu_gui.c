@@ -450,8 +450,10 @@ typedef struct {
     Value close_guard;
     struct {
         char id[128], label[256], key[32], modifiers[32], shortcut[96];
-        bool enabled, input_allowed, pending, consumed;
-    } actions[64];
+        char aliases[384], reason[256];
+        bool enabled, input_allowed, pending, consumed, conflict;
+    } actions[256];
+    bool defer_action_keys, batch_action_keys;
     int action_count;
     uint32_t pending_accessibility_press;
 } GuiApp;
@@ -1380,6 +1382,7 @@ static void gui_nav_begin(void) {
     hjp_accessibility_begin(g_cur->window);
 #endif
     g_cur->action_count = 0;
+    g_cur->defer_action_keys = g_cur->batch_action_keys = false;
     g_cur->combo_seen = false;
     g_cur->modal_entered = false;
     g_cur->modal_input_saved = false;
@@ -25141,8 +25144,13 @@ static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_virtual_tree.h"
 #include "hjp_virtual_table.h"
+#include "hjp_action_search.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"アクション一括登録",fn_action_batch,1,1},
+    {"アクション候補",fn_action_search,1,1},
+    {"アクション起動",fn_action_trigger,1,1},
+    {"アクション候補描画",fn_action_results_draw,4,4},
     {"仮想表作成",fn_vtable_create,2,2},
     {"仮想表解放",fn_vtable_release,1,1},
     {"仮想表整列",fn_vtable_sort,3,3},
