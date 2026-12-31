@@ -5,7 +5,7 @@
 | 項目 | 検証 |
 |---|---|
 | 仮想ツリー | 1万行の可視化・画面外のキー操作・絞込・複数選択、5万行上限。 |
-| 仮想表 | 1万行の数値順・スクロール・矩形範囲、CSV、5千行実行例。 |
+| 仮想表 | 1万行の数値順・スクロール・矩形範囲、CSV、5千行実行例。セル直接編集・数値式・日本語確定・旧IME遅延/外部セル更新競合の拒否、Esc取消を合成試験。 |
 | コマンド | 200件の登録、競合、日英検索、ネイティブ候補。 |
 | 寸法入力 | 式の構文・単位・世代、IME合成中の確定拒否（入力合成）。 |
 | ノード図 | 型と閉路の拒否、クリック接続、ドラッグ、履歴。 |
@@ -18,6 +18,7 @@
 ```sh
 make HAJIMU_INCLUDE=/path/to/sdk
 make audit-check
+sh tests/check-macos-lifetime.sh
 HAJIMU_INCLUDE=/path/to/sdk CONTROL_SANITIZE=1 sh tests/check-application-controls.sh
 hajimu tests/test_virtual_tree.jp
 hajimu tests/test_virtual_table.jp
@@ -32,3 +33,5 @@ hajimu tests/test_api_status.jp
 既存macOSのネイティブ試験はOS入力イベントを直接操作せず、GUIが受け取るフレーム入力を再現します。今回追加したAX押下テストもその方式であり、VoiceOverでの手動読み上げや実マウス/タッチの代替ではありません。可視要素をボタンとして公開する暫定対応で、ネイティブの階層化したAXOutline/AXTableや3D代替UIは未実装です。macOSの実IME、Windows/LinuxでのIME・支援技術・物理入力、モバイルのタッチ／画面回転、画面リーダー実機は別途必要です。スクリーンショットはサンプルの実行例の証拠で、全OS・全入力への合格判定ではありません。
 
 各開発ブランチの積層PRでもビルドと固定返却検査を実行するようCIを拡張しました。PRではリリース用の完全性確認ステップは実施しません。
+
+Macの既存Cocoa契約試験ではネイティブNSTextInputClientのsetMarkedText/insertText、UTF-16の絵文字・日本語選択範囲とUTF-8編集イベント、NSAccessibilityElementの文書値・選択を実オブジェクトで呼び出しています。実物のIME候補ウィンドウやVoiceOver操作者を再現する試験ではない点を区別し、CIでもこの契約試験を追加しています。

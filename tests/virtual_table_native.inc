@@ -29,6 +29,38 @@ static void check_virtual_table(void) {
     /* 可視の列見出しへのAX押下が整列方向を変える。 */
     frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("vtable-native"),t->handle,-1,0,3);
     gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->column==0&&!g_cur->in.accessibility_press);
+    /* 画面外の数値セルをEnterで開き、式を確定する。 */
+    Value select[]={id,hajimu_number(3),hajimu_number(1),hajimu_bool(false)};
+    assert(fn_vtable_select(4,select).boolean);
+    frame(false,false,500);g_cur->nav_focus=gui_hash("vtable-native");g_cur->focused=0;g_cur->in.key_return=true;
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(vtb_editing(t));
+    frame(false,false,500);strcpy(g_cur->in.text_input,"2*50");g_cur->in.text_input_len=4;g_cur->in.key_return=true;
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();
+    assert(!vtb_editing(t)&&vtb_cell(t,3,1)->numeric&&vtb_cell(t,3,1)->number==100);
+
+    select[2]=hajimu_number(2);assert(fn_vtable_select(4,select).boolean);
+    frame(false,false,500);g_cur->nav_focus=gui_hash("vtable-native");g_cur->in.key_return=true;gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(vtb_editing(t));
+    uint32_t editor=g_cur->table_edit_id;
+    frame(false,false,500);strcpy(g_cur->in.text_input,"日本語");g_cur->in.text_input_len=(int)strlen("日本語");
+    g_cur->in.ime_committed=true;g_cur->in.ime_target=editor;g_cur->in.key_return=true;
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();
+    assert(vtb_editing(t)&&!strcmp(vtb_cell(t,3,2)->text,"木材"));
+    frame(false,false,500);g_cur->in.key_return=true;gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();
+    assert(!vtb_editing(t)&&!strcmp(vtb_cell(t,3,2)->text,"日本語"));
+    // 別処理が同じセルを更新した場合、古い編集中の値を確定できない。
+    frame(false,false,500);g_cur->nav_focus=gui_hash("vtable-native");g_cur->in.key_return=true;gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(vtb_editing(t));
+    assert(g_cur->table_edit_id!=editor);
+    frame(false,false,500);strcpy(g_cur->in.text_input,"古い変換");g_cur->in.text_input_len=(int)strlen("古い変換");
+    g_cur->in.ime_committed=true;g_cur->in.ime_target=editor;
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();
+    GuiTextBuf*current=gui_get_text_buf(g_cur->table_edit_id,"");
+    assert(current&&!strcmp(current->buf,"日本語"));
+    Value update[]={id,hajimu_number(3),hajimu_number(2),hajimu_string("別処理")};assert(fn_vtable_set(4,update).boolean);
+    frame(false,false,500);g_cur->in.key_return=true;gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();
+    assert(!vtb_editing(t)&&!strcmp(vtb_cell(t,3,2)->text,"別処理"));
+    frame(false,false,500);g_cur->nav_focus=gui_hash("vtable-native");g_cur->in.key_return=true;gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(vtb_editing(t));
+    frame(false,false,500);strcpy(g_cur->in.text_input,"取消候補");g_cur->in.text_input_len=(int)strlen("取消候補");g_cur->in.last_key=HJPK_ESCAPE;
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(!vtb_editing(t)&&!strcmp(vtb_cell(t,3,2)->text,"別処理"));
     assert(fn_vtable_release(1,&id).boolean&&!vtb_get(id));
     g_cur->nav_enabled=false;g_cur->nav_focus=0;
 }

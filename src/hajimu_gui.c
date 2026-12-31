@@ -335,6 +335,11 @@ typedef struct {
     Hjpcontext   *vg;
     int           font_id;
     GuiPixelPane pixel_panes[8];
+    int table_edit_handle,table_edit_row,table_edit_col;
+    uint64_t table_edit_version;
+    uint32_t table_edit_id;
+    char table_edit_name[96];
+    bool table_edit_invalid,table_edit_seen;
 
     int  win_w, win_h;          /* ウィンドウ論理サイズ             */
     int  fb_w,  fb_h;           /* フレームバッファサイズ           */
@@ -1386,7 +1391,9 @@ static void gui_focus_capture(float x, float y, float w, float h) {
     if (x >= right || x + w <= left) g_cur->focus_path_valid = false;
 }
 
+static void vtb_edit_end(uint32_t next_focus);
 static void gui_nav_begin(void) {
+    g_cur->table_edit_seen=false;
 #ifdef __APPLE__
     hjp_accessibility_begin(g_cur->window);
 #endif
@@ -1445,6 +1452,7 @@ static void gui_nav_begin(void) {
 }
 
 static void gui_nav_end(void) {
+    if(g_cur->table_edit_id&&!g_cur->table_edit_seen)vtb_edit_end(0);
     /* 旧来のフレーム末尾まで続く描画とも共存し、閉じ忘れは持ち越さない。 */
     while (g_dialog_depth[g_cur - g_apps] > 0) gui_dialog_scope_end();
     if (!g_cur->combo_seen) g_cur->combo_open = 0;
@@ -3562,11 +3570,14 @@ static Value fn_text_input(int argc, Value *argv) {
     const char *label = argv[0].string.data;
     const char *val = (argv[1].type == VALUE_STRING) ? argv[1].string.data : "";
     const char *placeholder = NULL;
+    bool label_hidden=false;
     uint32_t id = gui_hash(label);
 
     /* オプション */
     if (argc >= 3 && argv[2].type == VALUE_DICT) {
         for (int i = 0; i < argv[2].dict.length; i++) {
+            if (strcmp(argv[2].dict.keys[i], "ラベルなし") == 0 && argv[2].dict.values[i].type == VALUE_BOOL)
+                label_hidden=argv[2].dict.values[i].boolean;
             if (strcmp(argv[2].dict.keys[i], "プレースホルダー") == 0 &&
                 argv[2].dict.values[i].type == VALUE_STRING)
                 placeholder = argv[2].dict.values[i].string.data;
@@ -3578,7 +3589,10 @@ static Value fn_text_input(int argc, Value *argv) {
     if (!tb) return hajimu_string(val);
 
     GuiFieldGeometry field;
-    if (!gui_form_field(label, 80, &field)) return hajimu_string(tb->buf);
+    if(label_hidden){
+        gui_pos(&field.x,&field.y,&field.width);field.height=GUI_INPUT_H;
+        if(!isfinite(field.width)||field.width<=GUI_INPUT_PAD*2)return hajimu_string(tb->buf);
+    }else if (!gui_form_field(label, 80, &field)) return hajimu_string(tb->buf);
     float fx = field.x, y = field.y, fw = field.width, row_h = field.height;
 
     gui_nav_text(id, fx, y, fw, GUI_INPUT_H);
@@ -25140,9 +25154,9 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
 }
 
 #include "hjp_virtual_tree.h"
-#include "hjp_virtual_table.h"
 #include "hjp_action_search.h"
 #include "hjp_inspector_edit.h"
+#include "hjp_virtual_table.h"
 #include "hjp_node_graph.h"
 #include "hjp_sheet_view.h"
 #include "hjp_file_picker.h"
@@ -25171,7 +25185,8 @@ static Value fn_display_density(int argc,Value*argv){
 
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_pixel_upload || fn == fn_pixel_draw || fn == fn_pixel_release || fn == fn_pixel_context ||
+    return fn == fn_vtable_begin_edit || fn == fn_vtable_cancel_edit ||
+        fn == fn_pixel_upload || fn == fn_pixel_draw || fn == fn_pixel_release || fn == fn_pixel_context ||
         fn == fn_kf_create || fn == fn_kf_release || fn == fn_kf_set || fn == fn_kf_undo ||
         fn == fn_kf_seek || fn == fn_kf_step || fn == fn_kf_state || fn == fn_kf_values || fn == fn_kf_draw ||
         fn == fn_display_environment || fn == fn_display_density ||
@@ -25266,6 +25281,8 @@ static HajimuPluginFunc gui_functions[] = {
     {"仮想表表示行番号",fn_vtable_row_at,2,2},
     {"仮想表CSV",fn_vtable_csv,2,2},
     {"仮想表描画",fn_vtable_draw,3,3},
+    {"仮想表セル編集",fn_vtable_begin_edit,1,1},
+    {"仮想表編集取消",fn_vtable_cancel_edit,1,1},
     {"仮想ツリー作成", fn_vtree_create, 1, 1},
     {"仮想ツリー解放", fn_vtree_release, 1, 1},
     {"仮想ツリー開閉", fn_vtree_open, 3, 3},
@@ -26676,7 +26693,7 @@ static Value fn_api_status(int argc, Value *argv) {
         } else if (found->fn == fn_ng_draw || found->fn == fn_sv_draw || found->fn == fn_action_results_draw) {
             state="部分対応"; reason="ネイティブ描画と合成入力試験済み。全OS操作/支援技術は未検証";
         } else if (found->fn == fn_vtable_draw) {
-            state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。macOS可視セルAXボタン。直接入力・構造化AXTableは未対応";
+            state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。直接セル入力とmacOS可視セル/編集中のAX接続。構造化AXTable・他OS実操作は未対応";
         } else if (found->fn == fn_vtree_draw) {
             state = "部分対応"; reason = "複数選択・可変高の階層仮想表示、macOS可視行AXボタン。構造化AXOutlineは未対応";
         } else if (found->fn == fn_focus_traversal) {
