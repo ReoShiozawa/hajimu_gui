@@ -25140,8 +25140,22 @@ HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value
 static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_virtual_tree.h"
+#include "hjp_virtual_table.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"仮想表作成",fn_vtable_create,2,2},
+    {"仮想表解放",fn_vtable_release,1,1},
+    {"仮想表整列",fn_vtable_sort,3,3},
+    {"仮想表検索",fn_vtable_filter,2,2},
+    {"仮想表セル設定",fn_vtable_set,4,4},
+    {"仮想表セル取得",fn_vtable_value,3,3},
+    {"仮想表範囲選択",fn_vtable_select,4,4},
+    {"仮想表列設定",fn_vtable_columns,3,3},
+    {"仮想表横位置",fn_vtable_horizontal,2,2},
+    {"仮想表状態",fn_vtable_state,1,1},
+    {"仮想表表示行番号",fn_vtable_row_at,2,2},
+    {"仮想表CSV",fn_vtable_csv,2,2},
+    {"仮想表描画",fn_vtable_draw,3,3},
     {"仮想ツリー作成", fn_vtree_create, 1, 1},
     {"仮想ツリー解放", fn_vtree_release, 1, 1},
     {"仮想ツリー開閉", fn_vtree_open, 3, 3},
@@ -26537,6 +26551,8 @@ static Value fn_api_status(int argc, Value *argv) {
             state = "部分対応"; reason = "POSIX/Windowsプロセスタスク・出力/進捗IPC・GUI内終了待機。ループ外破棄は同期、任意関数/標準入力送信/WindowsのKaname実操作は未完了";
         } else if (found->fn == fn_a11y_name || found->fn == fn_a11y_desc || found->fn == fn_a11y_role || found->fn == fn_sr_announce) {
             state = "部分対応"; reason = "macOSの基本部品と通常入力欄の編集/選択/フォーカス。外部AX・実読み上げ・テーブル/ツリー・他OSは未完了";
+        } else if (found->fn == fn_vtable_draw) {
+            state = "部分対応"; reason = "仮想行描画、固定列、横スクロール、選択・CSV。セル直接入力・OSアクセシブル表は未対応";
         } else if (found->fn == fn_vtree_draw) {
             state = "部分対応"; reason = "単一選択・可変高の階層仮想表示。OS支援技術のツリーロール、複数選択は未対応";
         } else if (found->fn == fn_focus_traversal) {
