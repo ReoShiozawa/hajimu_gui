@@ -2406,6 +2406,7 @@ static void check_virtual_rows(void) {
 #include "virtual_tree_native.inc"
 #include "virtual_table_native.inc"
 #include "action_search_native.inc"
+#include "inspector_native.inc"
 
 int main(void) {
     /* 仮想macOSのソフトウェアGLは2.1止まりの場合がある。実装失敗と区別する。 */
@@ -2469,6 +2470,7 @@ int main(void) {
     check_virtual_tree();
     check_virtual_table();
     check_action_search();
+    check_inspector_edit();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();

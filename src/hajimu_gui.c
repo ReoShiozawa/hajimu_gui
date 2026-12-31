@@ -25145,8 +25145,14 @@ static Value fn_api_inventory(int argc, Value *argv);
 #include "hjp_virtual_tree.h"
 #include "hjp_virtual_table.h"
 #include "hjp_action_search.h"
+#include "hjp_inspector_edit.h"
 
 static HajimuPluginFunc gui_functions[] = {
+    {"寸法式評価",fn_inspect_expression,2,2},
+    {"寸法編集開始",fn_inspect_begin,7,7},
+    {"寸法編集入力",fn_inspect_input,2,2},
+    {"寸法編集確定",fn_inspect_commit,3,3},
+    {"寸法編集取消",fn_inspect_cancel,1,1},
     {"仮想ツリー複数選択",fn_vtree_multi,2,2},
     {"仮想ツリー選択一覧",fn_vtree_selection,1,1},
     {"仮想ツリー選択変更",fn_vtree_mark,3,3},
