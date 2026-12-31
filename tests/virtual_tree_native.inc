@@ -52,6 +52,13 @@ static void check_virtual_tree(void) {
     assert(t->anchor == old_anchor && t->intra == old_intra);
     /* 対象外のクリックやIME操作が選択を変更しないこと。 */
     frame(true,false,500); gui_nav_begin(); fn_vtree_draw(3,a); gui_nav_end(); assert(t->selected == 5001);
+    q[1]=hajimu_string("");fn_vtree_filter(2,q);
+    Value multi[]={handle,hajimu_bool(true)};assert(fn_vtree_multi(2,multi).boolean);
+    sel[1]=hajimu_number(9999);assert(fn_vtree_select(2,sel).boolean);
+    g_cur->nav_focus=gui_hash("virtual-tree-test");
+    frame(false,false,500);g_cur->in.key_end=true;g_cur->in.mod_shift=true;gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
+    assert(t->chosen_count==2&&t->rows[9999].chosen&&t->rows[10000].chosen);
+    frame(false,false,500);g_cur->in.last_key=' ';gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();assert(t->chosen_count==1&&!t->rows[10000].chosen);
     assert(fn_vtree_release(1,&handle).boolean && !fn_vtree_release(1,&handle).boolean);
     while (list.array.length < VT_ROWS) hajimu_array_push(&list,small);
     Value limit = fn_vtree_create(1,&list); assert(vt_lookup(limit) && vt_lookup(limit)->count == VT_ROWS);
