@@ -2403,6 +2403,8 @@ static void check_virtual_rows(void) {
     hjpCancelFrame(g_cur->vg);
 }
 
+#include "virtual_tree_native.inc"
+
 int main(void) {
     /* 仮想macOSのソフトウェアGLは2.1止まりの場合がある。実装失敗と区別する。 */
     if (getenv("CONTROL_ALLOW_UNSUPPORTED_GL")) {
@@ -2462,6 +2464,7 @@ int main(void) {
     check_compact_rows();
     check_virtual_rows();
     check_virtual_keyboard();
+    check_virtual_tree();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();
