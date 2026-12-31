@@ -2413,6 +2413,7 @@ static void check_virtual_rows(void) {
 #include "node_graph_native.inc"
 #include "sheet_view_native.inc"
 #include "file_picker_native.inc"
+#include "display_environment_native.inc"
 
 int main(void) {
     /* 仮想macOSのソフトウェアGLは2.1止まりの場合がある。実装失敗と区別する。 */
@@ -2480,6 +2481,7 @@ int main(void) {
     check_node_graph();
     check_sheet_view();
     check_file_picker();
+    check_display_environment();
     check_async_arguments();
     check_modal_stack();
     check_modal_forms();
