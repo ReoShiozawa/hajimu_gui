@@ -9,6 +9,7 @@
 | コマンド | 200件の登録、競合、日英検索、ネイティブ候補。 |
 | 寸法入力 | 式の構文・単位・世代、IME合成中の確定拒否（入力合成）。 |
 | ノード図 | 型と閉路の拒否、クリック接続、ドラッグ、履歴。 |
+| 時間軸 | キー線形/ステップ、追加/削除/履歴、時刻進行、クリック・ドラッグスクラブ。 |
 | 図面ビュー | ポインター中心拡大、座標逆変換、端点、線分クリップ、選択同期。 |
 | 表示環境 | 現在の論理/物理寸法、DPI、向き、親clipの交差。タッチ寸法設定で主要ボタン/入力/一覧項目の高さ44px以上。狭い親幅は超えない。 |
 | ネイティブファイル選択 | Mac/Win/Linuxのソース実装・クロスリンク、モード/拡張子検査、合成の選択/取消/失敗。実パネルの手動操作は未確認。 |
@@ -23,6 +24,7 @@ hajimu tests/test_virtual_table.jp
 hajimu tests/test_inspector_edit.jp
 hajimu tests/test_node_graph.jp
 hajimu tests/test_sheet_view.jp
+hajimu tests/test_keyframes.jp
 hajimu tests/test_file_picker_contract.jp
 hajimu tests/test_api_status.jp
 ```

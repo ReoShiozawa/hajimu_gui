@@ -25132,6 +25132,7 @@ HAJIMU_PLUGIN_EXPORT void hajimu_plugin_set_runtime(HajimuRuntime *rt) {
 #include "hjp_node_graph.h"
 #include "hjp_sheet_view.h"
 #include "hjp_file_picker.h"
+#include "hjp_keyframes.h"
 
 /* 現在の論理寸法・親clip・物理ピクセルを分けて返し、縦長の画面でも
  * アプリが1列/2列の選択を自分で行えるようにする。 */
@@ -25155,7 +25156,9 @@ static Value fn_display_density(int argc,Value*argv){
 
 // 引数をその場で読むだけのAPIを明示する。タイマー・モデル・コールバック保持は含めない。
 HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value *)) {
-    return fn == fn_display_environment || fn == fn_display_density ||
+    return fn == fn_kf_create || fn == fn_kf_release || fn == fn_kf_set || fn == fn_kf_undo ||
+        fn == fn_kf_seek || fn == fn_kf_step || fn == fn_kf_state || fn == fn_kf_values || fn == fn_kf_draw ||
+        fn == fn_display_environment || fn == fn_display_density ||
         fn == fn_vtree_create || fn == fn_vtree_release || fn == fn_vtree_open ||
         fn == fn_vtree_filter || fn == fn_vtree_multi || fn == fn_vtree_selection ||
         fn == fn_vtree_mark || fn == fn_vtree_select || fn == fn_vtree_state ||
@@ -25190,6 +25193,15 @@ HAJIMU_PLUGIN_EXPORT bool hajimu_plugin_borrows_arguments(Value (*fn)(int, Value
 static Value fn_api_status(int argc, Value *argv);
 static Value fn_api_inventory(int argc, Value *argv);
 static HajimuPluginFunc gui_functions[] = {
+    {"時間軸作成",fn_kf_create,2,2},
+    {"時間軸解放",fn_kf_release,1,1},
+    {"時間軸キー設定",fn_kf_set,4,4},
+    {"時間軸履歴",fn_kf_undo,2,2},
+    {"時間軸時刻",fn_kf_seek,2,2},
+    {"時間軸進行",fn_kf_step,3,3},
+    {"時間軸状態",fn_kf_state,1,1},
+    {"時間軸値",fn_kf_values,1,1},
+    {"時間軸描画",fn_kf_draw,2,2},
     {"表示環境",fn_display_environment,0,0},
     {"タッチ用寸法",fn_display_density,1,1},
     {"ネイティブファイルダイアログ",fn_native_picker,1,2},
