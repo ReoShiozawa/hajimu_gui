@@ -27,8 +27,9 @@ static void check_virtual_table(void) {
     vtb_project(t);assert(t->order[0]==9999&&t->order[t->count-1]==0);
     frame(false,false,500);gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->row==9998);
     /* 可視の列見出しへのAX押下が整列方向を変える。 */
-    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("vtable-native"),t->handle,-1,0,3);
-    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->column==0&&!g_cur->in.accessibility_press);
+    frame(false,false,500);g_cur->nav_focus=0;
+    g_cur->in.accessibility_press=collection_ax_id(gui_hash("vtable-native"),t->handle,-1,0,3);
+    gui_nav_begin();fn_vtable_draw(3,draw);gui_nav_end();assert(t->column==0&&!g_cur->in.accessibility_press&&g_cur->nav_focus==gui_hash("vtable-native"));
     /* 画面外の数値セルをEnterで開き、式を確定する。 */
     Value select[]={id,hajimu_number(3),hajimu_number(1),hajimu_bool(false)};
     assert(fn_vtable_select(4,select).boolean);
