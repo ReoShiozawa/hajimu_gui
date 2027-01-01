@@ -180,6 +180,9 @@ typedef struct {
     HjpKeymod   mod;
 } HjpKeyEvent;
 
+/* 個々のドロップは長い名前も切り詰めず、上限を超える要求は拒否する。 */
+#define HJP_DROP_FILES_MAX 32
+#define HJP_DROP_PATH_MAX 32768
 typedef struct {
     char *file;   /* hjp_free() で解放 */
 } HjpDropEvent;
@@ -268,6 +271,8 @@ void hjp_reset_input(HjpWindow *window);
 void hjp_set_text_input_rect(HjpWindow *window, float x, float y, float w, float h);
 #endif
 #ifdef __APPLE__
+void hjp_start_text_input_window(HjpWindow *window);
+void hjp_stop_text_input_window(HjpWindow *window);
 void hjp_set_text_input_context(HjpWindow *window, uint32_t id, const char *text,
                                int start, int end, int capacity);
 void hjp_accessibility_begin(HjpWindow *window);
