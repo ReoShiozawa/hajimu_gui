@@ -477,6 +477,7 @@ typedef struct {
     bool defer_action_keys, batch_action_keys;
     int action_count;
     uint32_t pending_accessibility_press;
+    unsigned ax_heading_count;
 } GuiApp;
 
 static GuiApp  g_apps[GUI_MAX_APPS];
@@ -1439,6 +1440,7 @@ static void gui_focus_capture(float x, float y, float w, float h) {
 
 static void vtb_edit_end(uint32_t next_focus);
 static void gui_nav_begin(void) {
+    g_cur->ax_heading_count = 0;
     g_cur->table_edit_seen=false;
     g_cur->dock_handle=0;g_cur->dock_slot=-1;
 #ifdef __APPLE__
@@ -2764,6 +2766,17 @@ static Value fn_heading(int argc, Value *argv) {
         h += 4.0f;
     }
 
+#ifdef __APPLE__
+    unsigned ordinal=++g_cur->ax_heading_count;
+    float ax=x,ay=y,aw=w,ah=h;
+    if(!g_cur->closing&&(!g_cur->modal_title[0]||g_cur->modal_entered)&&gui_visible_rect(&ax,&ay,&aw,&ah)){
+        char key[96],help[48];snprintf(key,sizeof(key),"heading:%u:%u",ordinal,gui_hash(argv[0].string.data));
+        snprintf(help,sizeof(help),"見出しレベル%d",level);
+        uint32_t id=gui_hash(key);
+        if(hjp_accessibility_add(g_cur->window,id,argv[0].string.data,help,0,ax,ay,aw,ah,!g_disabled,false))
+            hjp_accessibility_structure(g_cur->window,id,0,HJP_AX_HEADING,-1,-1,level,0,0,false,false);
+    }
+#endif
     g_cur->last = (GuiLastWidget){x, y, w, h, false};
     gui_advance(h);
     return hajimu_null();

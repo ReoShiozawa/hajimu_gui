@@ -22,3 +22,10 @@ cc "$@" -O1 -fobjc-arc -DHJP_TEST_HIDDEN_NATIVE -DHJP_TEST_NATIVE_QUEUE -DGL_SIL
  -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework ImageIO \
  -lpthread -o "$TMP/delivery"
 "$TMP/delivery"
+
+cc "$@" -O1 -fobjc-arc -DHJP_TEST_HIDDEN_NATIVE -DHJP_TEST_NATIVE_QUEUE -DGL_SILENCE_DEPRECATION \
+ -Isrc -I"$HAJIMU_INCLUDE" tests/test_ax_structure.c src/hjp_render.c src/hjp_vnode.c \
+ src/hjp_frame.c src/hjp_hotreload.c src/hjp_devtools.c src/hjp_unicode.c src/hjp_platform_macos.m \
+ -framework Cocoa -framework OpenGL -framework CoreText -framework CoreGraphics -framework ImageIO \
+ -lpthread -o "$TMP/ax-draw"
+"$TMP/ax-draw"
