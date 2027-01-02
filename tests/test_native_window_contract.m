@@ -52,7 +52,7 @@ static void text_contexts(HjpWindow *a, HjpWindow *b) {
     hjp_set_text_input_context(a, 101, "A日本語", 1, 7, 1024);
     [av setMarkedText:@"候補" selectedRange:NSMakeRange(2,0) replacementRange:NSMakeRange(NSNotFound,0)];
     drain();
-    [a->delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:a->nswin]];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:a->nswin];
     assert(av.nativeFocusLost && !av.hasMarkedText && !av.documentID);
     drain();
     [av insertText:@"遅延確定" replacementRange:NSMakeRange(NSNotFound,0)];
@@ -60,7 +60,8 @@ static void text_contexts(HjpWindow *a, HjpWindow *b) {
     [av unmarkText];
     hjp_set_text_input_context(a, 101, "A日本語",1,7,1024);
     assert(!hjp__popEvent(&e) && !av.documentID && !av.hasMarkedText);
-    [a->delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:a->nswin]];drain();
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:a->nswin];drain();
+    assert(!av.nativeFocusLost);
     hjp_set_text_input_context(a, 101, "A日本語",1,7,1024);
     [av setMarkedText:@"にほん" selectedRange:NSMakeRange(1,1) replacementRange:NSMakeRange(NSNotFound,0)];
     drain();
@@ -76,6 +77,25 @@ static void text_contexts(HjpWindow *a, HjpWindow *b) {
     assert(take(a,HJP_EVENT_TEXTINPUT,&e) && e.text.ime_result && !strcmp(hjp_input_text(&e),"語"));hjp_native_dispose(&e);drain();
     puts("Cocoa two-window IME: document ID/range isolated, explicit cancel, delayed callbacks rejected, regain/reconversion PASS");
 }
+static void dispatch_key(HjpWindow *a,HjpWindow *b) {
+    HjpOpenGLView *view=a->glview;
+    assert([a->nswin makeFirstResponder:view] && view.inputContext);
+    hjp_set_text_input_context(a,102,"A😀語",5,5,1024);
+    NSString *other=b->glview.inputDocument;
+    drain();
+    NSEvent *key=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:a->nswin.windowNumber context:nil characters:@"\177"
+        charactersIgnoringModifiers:@"\177" isARepeat:NO keyCode:51];
+    [a->nswin sendEvent:key];
+    HjpEvent e;
+    assert(take(a,HJP_EVENT_TEXTREPLACE,&e));
+    assert(e.edit.id==102 && e.edit.start==1 && e.edit.end==5 && !*hjp_document_text(&e));
+    hjp_native_dispose(&e);
+    assert([view.inputDocument isEqual:@"A語"] && [other isEqual:b->glview.inputDocument]);
+    assert(!hjp__popEvent(&e));
+    puts("NSWindow key -> text input client: composed deletion PASS");
+}
 static void file_urls(HjpWindow *a,HjpWindow *b) {
     HjpFakeDrag *fake=[HjpFakeDrag new];
     fake.draggingPasteboard=[NSPasteboard pasteboardWithUniqueName];
@@ -83,10 +103,24 @@ static void file_urls(HjpWindow *a,HjpWindow *b) {
     NSString *longName=[@"/private/tmp/" stringByAppendingString:[@"日" stringByPaddingToLength:250 withString:@"本" startingAtIndex:0]];
     NSURL *u=[NSURL fileURLWithPath:longName],*v=[NSURL fileURLWithPath:@"/private/tmp/見本 2.hjm"];
     [fake.draggingPasteboard clearContents];
-    assert(([fake.draggingPasteboard writeObjects:@[u,v]]));
-    assert([a->glview draggingEntered:(id)fake]==NSDragOperationCopy);
-    assert([a->glview performDragOperation:(id)fake]);
+    assert([a->glview.registeredDraggedTypes containsObject:NSPasteboardTypeFileURL]);
+    NSDraggingItem *first=[[NSDraggingItem alloc] initWithPasteboardWriter:u];
+    NSDraggingItem *second=[[NSDraggingItem alloc] initWithPasteboardWriter:v];
+    assert(([fake.draggingPasteboard writeObjects:@[first.item,second.item]]));
+    NSEvent *drag=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+        location:NSMakePoint(60,80) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:a->nswin.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    NSView *root=drag.window.contentView;
+    NSView *target=[root hitTest:[root.superview convertPoint:drag.locationInWindow fromView:nil]];
+    assert(target==a->glview);
+    [target mouseDragged:drag];
     HjpEvent e;
+    assert(take(a,HJP_EVENT_MOUSEMOTION,&e) && e.motion.x==60 && e.motion.y==160);
+    hjp_native_dispose(&e);
+    assert([target draggingEntered:(id)fake]==NSDragOperationCopy);
+    assert([target draggingUpdated:(id)fake]==NSDragOperationCopy);
+    assert([target prepareForDragOperation:(id)fake]);
+    assert([target performDragOperation:(id)fake]);
     assert(take(a,HJP_EVENT_DROPFILE,&e) && strlen(e.drop.file)>512 && !strcmp(e.drop.file,u.path.UTF8String));hjp_native_dispose(&e);
     assert(take(a,HJP_EVENT_DROPFILE,&e) && !strcmp(e.drop.file,v.path.UTF8String));hjp_native_dispose(&e);
     assert(!hjp__popEvent(&e));
@@ -107,6 +141,11 @@ static void file_urls(HjpWindow *a,HjpWindow *b) {
     puts("Cocoa isolated pasteboard: file-URL only, >512 bytes exact, two owners, copy-only, batch cap and full queue PASS");
 }
 static void panel_contract(void) {
+    NSPanel *parent=[[NSPanel alloc] initWithContentRect:NSMakeRect(-30000,-30000,320,200)
+        styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    parent.alphaValue=0;
+    parent.ignoresMouseEvents=YES;
+    parent.excludedFromWindowsMenu=YES;
     const char *ext[]={"hjm","step"};
     NSOpenPanel *open=(NSOpenPanel*)hjp__filePanel(0,ext,2);
     assert(open && open.canChooseFiles && !open.canChooseDirectories && !open.allowsMultipleSelection);
@@ -116,6 +155,25 @@ static void panel_contract(void) {
     NSOpenPanel *dir=(NSOpenPanel*)hjp__filePanel(2,NULL,0);
     assert(dir && !dir.canChooseFiles && dir.canChooseDirectories && !dir.allowedFileTypes.count);
     NSSavePanel *save=hjp__filePanel(1,NULL,0);assert(save && save.canCreateDirectories && !save.allowedFileTypes.count);
+    save.directoryURL=[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+    save.nameFieldStringValue=@"未保存 2.hjm";
+    assert([save.nameFieldStringValue isEqual:@"未保存 2.hjm"]);
+    for (NSSavePanel *panel in @[open,dir,save]) {
+        assert(!parent.visible && !panel.visible);
+        panel.alphaValue=0;
+        panel.ignoresMouseEvents=YES;
+        __block NSInteger result=NSIntegerMax;
+        [panel beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response){
+            result=response;
+        }];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
+        assert([NSApp sendAction:@selector(cancel:) to:panel from:nil]);
+        NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:2];
+        while((result==NSIntegerMax || panel.visible) && limit.timeIntervalSinceNow>0)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        [parent orderOut:nil];
+        assert(result==NSModalResponseCancel && !parent.visible && !panel.visible && !NSApp.active);
+    }
 #pragma clang diagnostic pop
     const char *bad[]={"*.hjm"};
     assert(!hjp__filePanel(4,NULL,0) && !hjp__filePanel(2,ext,2) && !hjp__filePanel(0,bad,1));
@@ -125,7 +183,7 @@ static void panel_contract(void) {
     assert(hjp__filePanelResult(NSModalResponseAbort,u,&p)==-1&&!p);
     assert(hjp__filePanelResult(NSModalResponseOK,[NSURL URLWithString:@"https://example.invalid/"],&p)==-1&&!p);
     assert(hjp__filePanelResult(NSModalResponseOK,u,&p)==1&&!strcmp(p,u.path.UTF8String));free(p);
-    puts("Cocoa panel construction: filters, mode, cancel/error separation and no-write URL projection PASS (not shown)");
+    puts("Cocoa sheets: open/directory/save cancellation, filters and no-write URL projection PASS");
 }
 static void ax_contract(HjpWindow *a,HjpWindow *b) {
     hjp_accessibility_begin(a);hjp_accessibility_begin(b);
@@ -174,7 +232,7 @@ int main(void) {
         HjpWindow *b=hjp_window_create("Window test B",0,0,400,300,HJP_WINDOW_OPENGL);
         assert(a&&b&&a->glview&&b->glview&&a->windowId!=b->windowId);
         assert(!a->nswin.visible&&!b->nswin.visible);
-        drain();text_contexts(a,b);file_urls(a,b);panel_contract();ax_contract(a,b);
+        drain();text_contexts(a,b);dispatch_key(a,b);file_urls(a,b);panel_contract();ax_contract(a,b);
         hjp_window_destroy(a);hjp_window_destroy(b);hjp_quit();
     }
 }
