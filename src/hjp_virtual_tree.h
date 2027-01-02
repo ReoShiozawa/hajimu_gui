@@ -32,6 +32,7 @@ typedef struct {
     VTreeRow *rows;
     int *order, *top;  /* top[count] は全高。最大 50000 × 160 = 800万で float でも整数が正確。 */
     char *query;
+    size_t text_bytes;
 } HjpVirtualTree;
 static HjpVirtualTree vt_pool[VT_SLOTS];
 static int vt_serial;
@@ -124,9 +125,91 @@ static Value fn_vtree_create(int argc, Value *argv) {
         int p = t->rows[i].parent; int *first = p < 0 ? &t->root : &t->rows[p].child;
         t->rows[i].next = *first; *first = i;
     }
+    t->text_bytes=budget;
     t->handle = ++vt_serial; vt_project(t); return hajimu_number(t->handle);
 bad:
     vt_free(t); return hajimu_number(-1);
+}
+/* 行ID、親、開閉、選択を保持したまま、変更された表示素材だけ所有する。
+ * 元の配列IDで指定する。一括検査後に最大1回のprojectionへまとめる。 */
+enum { VT_UPDATE_MAX=4096 };
+typedef struct { int row,height; char *label,*detail; } VtPatch;
+static int vt_patch_cmp(const void*a,const void*b){
+    int x=((const VtPatch*)a)->row,y=((const VtPatch*)b)->row;
+    return (x>y)-(x<y);
+}
+static size_t vt_text_cost(const char*label,const char*detail){
+    return strlen(label)+(detail?strlen(detail):0)+2;
+}
+/* 新しい一括編集経路は壊れたUTF-8と制御文字を拒否する。
+ * 他の既存ラベルAPIの受理範囲そのものは変更しない。 */
+static bool vt_printable_utf8(const char*s,size_t len){
+    for(size_t i=0;i<len;){
+        utf8proc_int32_t cp;
+        utf8proc_ssize_t k=utf8proc_iterate((const utf8proc_uint8_t*)s+i,len-i,&cp);
+        if(k<=0||cp<32||(cp>=127&&cp<=159))return false;
+        i+=(size_t)k;
+    }
+    return true;
+}
+static bool vt_same_detail(const char*a,const char*b){
+    return (!a&&!b)||(a&&b&&!strcmp(a,b));
+}
+static Value fn_vtree_batch_update(int argc,Value*argv){
+    HjpVirtualTree*t=argc==2?vt_lookup(argv[0]):NULL;
+    if(!t||argv[1].type!=VALUE_ARRAY||argv[1].array.length<0||argv[1].array.length>VT_UPDATE_MAX)return hajimu_bool(false);
+    int count=argv[1].array.length;
+    VtPatch*p=calloc(count?count:1,sizeof(*p));if(!p)return hajimu_bool(false);
+    bool ok=true;size_t used=t->text_bytes;
+    for(int i=0;i<count&&ok;i++){
+        Value a=argv[1].array.elements[i];
+        if(a.type!=VALUE_ARRAY||a.array.length!=4||!vt_integer(a.array.elements[0],0,t->n-1)||
+           !vt_text(a.array.elements[1],VT_LABEL_BYTES)||!*a.array.elements[1].string.data||
+           !vt_printable_utf8(a.array.elements[1].string.data,a.array.elements[1].string.byte_length)){ok=false;break;}
+        Value detail=a.array.elements[2],height=a.array.elements[3];
+        if(detail.type!=VALUE_NULL&&(!vt_text(detail,VT_LABEL_BYTES)||
+           !vt_printable_utf8(detail.string.data,detail.string.byte_length))){ok=false;break;}
+        bool have_detail=detail.type==VALUE_STRING&&*detail.string.data;
+        if(!vt_integer(height,have_detail?40:20,160)){ok=false;break;}
+        p[i].row=(int)a.array.elements[0].number;p[i].height=(int)height.number;
+        p[i].label=strdup(a.array.elements[1].string.data);
+        p[i].detail=have_detail?strdup(detail.string.data):NULL;
+        if(!p[i].label||(have_detail&&!p[i].detail))ok=false;
+    }
+    if(ok){
+        qsort(p,(size_t)count,sizeof(*p),vt_patch_cmp);
+        for(int i=0;i<count&&ok;i++){
+            if(i&&p[i].row==p[i-1].row){ok=false;break;}
+            VTreeRow*old=t->rows+p[i].row;
+            used-=vt_text_cost(old->label,old->detail);
+            used+=vt_text_cost(p[i].label,p[i].detail);
+        }
+        if(used>VT_TEXT_BUDGET)ok=false;
+    }
+    if(ok){
+        for(int i=0;i<count;i++){
+            VTreeRow*old=t->rows+p[i].row;
+            if(old->height==p[i].height&&!strcmp(old->label,p[i].label)&&vt_same_detail(old->detail,p[i].detail))continue;
+            free(old->label);free(old->detail);
+            old->label=p[i].label;old->detail=p[i].detail;old->height=p[i].height;
+            p[i].label=p[i].detail=NULL;t->dirty=true;
+        }
+        t->text_bytes=used;
+    }
+    for(int i=0;i<count;i++){free(p[i].label);free(p[i].detail);}free(p);
+    return hajimu_bool(ok);
+}
+static Value fn_vtree_visible_row(int argc,Value*argv){
+    HjpVirtualTree*t=argc==2?vt_lookup(argv[0]):NULL;
+    if(!t)return hajimu_null();vt_project(t);
+    if(!vt_integer(argv[1],0,t->count-1))return hajimu_null();
+    int id=t->order[(int)argv[1].number];VTreeRow*r=t->rows+id;
+    Value out=make_dict();
+    dict_set(&out,"行番号",hajimu_number(id));dict_set(&out,"親",hajimu_number(r->parent));
+    dict_set(&out,"名前",hajimu_string(r->label));dict_set(&out,"補足",r->detail?hajimu_string(r->detail):hajimu_null());
+    dict_set(&out,"高さ",hajimu_number(r->height));dict_set(&out,"深さ",hajimu_number(r->depth));
+    dict_set(&out,"選択",hajimu_bool(r->chosen));dict_set(&out,"展開",hajimu_bool(r->open));
+    return out;
 }
 static Value fn_vtree_release(int argc, Value *argv) {
     HjpVirtualTree *t = argc == 1 ? vt_lookup(argv[0]) : NULL;
@@ -213,7 +296,7 @@ static Value fn_vtree_state(int argc, Value *argv) {
 /* 選択を「表示中の順位」でなく元の行番号として保持する。
  * 例: 別の親を閉じても、選択とキー操作の対象は同じ部品に残る。 */
 static void vt_keyboard(HjpVirtualTree *t, float page) {
-    if (!t->count || g_cur->focused || g_cur->nav_direction || g_cur->nav_transition || g_cur->composition[0]) return;
+    if (!t->count || g_cur->focused || g_cur->nav_direction || g_cur->nav_transition || g_cur->composition[0] || g_cur->in.ime_committed) return;
     GuiInput *in = &g_cur->in;
     int cur = t->selected < 0 ? -1 : t->rows[t->selected].rank, dest = cur;
     if (in->key_up || in->key_down || in->key_home || in->key_end) dest = gui_nav_index(cur, t->count);
@@ -300,13 +383,16 @@ static Value fn_vtree_draw(int argc, Value *argv) {
     if (visible) for (int k = vt_rank_at(t, cy-origin); k < t->count && origin+t->top[k] < cy+ch; ++k) {
         int i = t->order[k]; VTreeRow *r = &t->rows[i]; float ry = origin + t->top[k];
         bool hover = pointer && g_cur->in.my >= ry && g_cur->in.my < ry+r->height;
-        char desc[128];snprintf(desc,sizeof(desc),"階層%d、%s",r->depth+1,r->chosen?"選択中":"未選択");
+        char desc[160];snprintf(desc,sizeof(desc),"階層%d、表示%d/%d、%s",r->depth+1,k+1,t->count,r->chosen?"選択中":"未選択");
         float cut=r->child>=0?fminf(w,fminf(r->depth*16.f,w*.45f)+25):0;
         bool ax_move=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,1),r->label,desc,x+cut,ry,w-cut,r->height,active);
         bool ax_open=r->child>=0&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,2),
           filtered?"検索による展開":r->open?"枝を閉じる":"枝を開く",r->label,x,ry,cut,r->height,active&&!filtered);
-        if(ax_move)vt_choose(t,i,false,false);
-        if(ax_open){vt_choose(t,i,false,false);r->open=!r->open;t->dirty=true;}
+        if(ax_move||ax_open){
+            vt_choose(t,i,false,false);
+            if(g_cur->nav_enabled)g_cur->nav_focus=gui_hash(argv[1].string.data);
+        }
+        if(ax_open){r->open=!r->open;t->dirty=true;}
         if (hover && g_cur->in.clicked) {
             vt_choose(t,i,g_cur->in.mod_shift,g_cur->in.mod_ctrl);
             if (r->child >= 0 && !filtered && g_cur->in.mx < x + 22 + fminf((float)r->depth*16, w*.45f)) {

@@ -62,9 +62,10 @@ static void check_virtual_tree(void) {
     /* AXの可視行押下から実選択に配送、同フレームで消費。 */
     sel[1]=hajimu_number(0);fn_vtree_select(2,sel);
     frame(false,false,500);gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
-    frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("virtual-tree-test"),t->handle,1,0,1);
+    frame(false,false,500);g_cur->nav_focus=0;
+    g_cur->in.accessibility_press=collection_ax_id(gui_hash("virtual-tree-test"),t->handle,1,0,1);
     gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();
-    assert(t->selected==1&&!g_cur->in.accessibility_press);
+    assert(t->selected==1&&!g_cur->in.accessibility_press&&g_cur->nav_focus==gui_hash("virtual-tree-test"));
     frame(false,false,500);g_cur->in.accessibility_press=collection_ax_id(gui_hash("virtual-tree-test"),t->handle,10000,0,1);
     gui_nav_begin();fn_vtree_draw(3,a);gui_nav_end();assert(t->selected==1);
     assert(fn_vtree_release(1,&handle).boolean && !fn_vtree_release(1,&handle).boolean);

@@ -17,7 +17,7 @@ typedef struct {
     int width[VTB_COLS], *order, *rank, *scratch;
     VtbCell *cells;
     size_t bytes;
-    bool dirty, reveal;
+    bool dirty, reveal, paste_failed;
 } Vtb;
 static Vtb vtb_pool[VTB_SLOTS];
 static int vtb_serial;
@@ -150,7 +150,7 @@ static bool vtb_select(Vtb*t,int row,int col,bool extend) {
     vtb_project(t);
     if (row<0 || row>=t->n || col<0 || col>=t->cols || t->rank[row]<0) return false;
     if (!extend || t->first_row<0 || t->rank[t->first_row]<0) { t->first_row=row; t->first_col=col; }
-    t->row=row; t->col=col; t->reveal=true; return true;
+    t->row=row; t->col=col; t->reveal=true; t->paste_failed=false; return true;
 }
 static Value fn_vtable_select(int argc,Value *argv) {
     Vtb *t=argc==4?vtb_get(argv[0]):NULL;
@@ -180,6 +180,7 @@ static Value fn_vtable_state(int argc,Value *argv) {
     dict_set(&d,"範囲行",hajimu_number(t->first_row)); dict_set(&d,"範囲列",hajimu_number(t->first_col));
     bool editing=g_cur&&g_cur->table_edit_handle==t->handle;
     dict_set(&d,"編集中",hajimu_bool(editing));dict_set(&d,"編集エラー",hajimu_bool(editing&&g_cur->table_edit_invalid));
+    dict_set(&d,"貼付エラー",hajimu_bool(t->paste_failed));
     return d;
 }
 static Value fn_vtable_row_at(int argc,Value *argv) {
@@ -212,6 +213,192 @@ static bool vtb_range(Vtb*t,int*r1,int*r2,int*c1,int*c2) {
     *r1=fmin(t->rank[t->row],t->rank[t->first_row]);*r2=fmax(t->rank[t->row],t->rank[t->first_row]);
     *c1=fmin(t->col,t->first_col);*c2=fmax(t->col,t->first_col);return true;
 }
+/* 一括更新では元行番号を使い、途中の整列・検索で別の行へ送らない。 */
+enum { VTB_PATCH_MAX=4096, VTB_PASTE_MAX=1048576 };
+typedef struct { int index; VtbCell fresh; } VtbPatch;
+static int vtb_patch_cmp(const void *l,const void *r){
+    const VtbPatch*a=l,*b=r;return (a->index>b->index)-(a->index<b->index);
+}
+static void vtb_patch_free(VtbPatch*p,int n){
+    if(!p)return;for(int i=0;i<n;i++)free(p[i].fresh.text);free(p);
+}
+/* 貼り付け時には既存表の精密数値・単行文字列の型を維持する。 */
+static bool vtb_text_safe(const char*s,size_t len){
+    return len<=4096&&vt_printable_utf8(s,len);
+}
+static bool vtb_stage(Vtb*t,VtbPatch*p,int row,int col,Value value,bool preserve){
+    if(preserve&&vtb_cell(t,row,col)->numeric!=(value.type==VALUE_NUMBER))return false;
+    if(value.type==VALUE_STRING&&(!vt_text(value,4096)||!vtb_text_safe(value.string.data,value.string.byte_length)))return false;
+    p->index=row*t->cols+col;return vtb_make_cell(value,&p->fresh);
+}
+static bool vtb_same(VtbCell*a,VtbCell*b){
+    return a->numeric==b->numeric&&(!a->numeric||a->number==b->number)&&!strcmp(a->text,b->text);
+}
+static bool vtb_apply(Vtb*t,VtbPatch*p,int n){
+    qsort(p,(size_t)n,sizeof(*p),vtb_patch_cmp);
+    size_t bytes=t->bytes;bool changed=false;
+    for(int i=0;i<n;i++){
+        if(i&&p[i-1].index==p[i].index)return false;
+        VtbCell*old=t->cells+p[i].index;
+        if(vtb_same(old,&p[i].fresh))continue;
+        if(old->version==UINT64_MAX)return false;
+        bytes-=strlen(old->text);bytes+=strlen(p[i].fresh.text);changed=true;
+    }
+    if(bytes>VTB_BYTES)return false;
+    for(int i=0;i<n;i++){
+        VtbCell*old=t->cells+p[i].index;
+        if(vtb_same(old,&p[i].fresh))continue;
+        p[i].fresh.version=old->version+1;free(old->text);*old=p[i].fresh;p[i].fresh.text=NULL;
+    }
+    t->bytes=bytes;if(changed)t->dirty=true;return true;
+}
+static Value fn_vtable_batch_set(int argc,Value*argv){
+    Vtb*t=argc==2?vtb_get(argv[0]):NULL;
+    if(!t||argv[1].type!=VALUE_ARRAY||argv[1].array.length<0||argv[1].array.length>VTB_PATCH_MAX)return hajimu_bool(false);
+    int n=argv[1].array.length;VtbPatch*p=calloc(n?n:1,sizeof(*p));if(!p)return hajimu_bool(false);
+    bool ok=true;
+    for(int i=0;i<n&&ok;i++){
+        Value a=argv[1].array.elements[i];
+        ok=a.type==VALUE_ARRAY&&a.array.length==3&&vt_integer(a.array.elements[0],0,t->n-1)&&vt_integer(a.array.elements[1],0,t->cols-1);
+        if(ok)ok=vtb_stage(t,p+i,(int)a.array.elements[0].number,(int)a.array.elements[1].number,a.array.elements[2],false);
+    }
+    if(ok)ok=vtb_apply(t,p,n);
+    vtb_patch_free(p,n);return hajimu_bool(ok);
+}
+static Value fn_vtable_range_values(int argc,Value*argv){
+    Vtb*t=argc==1?vtb_get(argv[0]):NULL;if(!t)return hajimu_null();
+    vtb_project(t);int a,b,x,y;
+    if(!vtb_range(t,&a,&b,&x,&y)||(size_t)(b-a+1)*(y-x+1)>VTB_PATCH_MAX)return hajimu_null();
+    Value out=hajimu_array();
+    for(int r=a;r<=b;r++){
+        Value row=hajimu_array();
+        for(int c=x;c<=y;c++){
+            VtbCell*cell=vtb_cell(t,t->order[r],c);
+            hajimu_array_push(&row,cell->numeric?hajimu_number(cell->number):hajimu_string(cell->text));
+        }
+        hajimu_array_push(&out,row);
+    }
+    return out;
+}
+static bool vtb_origin(Vtb*t,int*a,int*x){
+    vtb_project(t);int b,y;return vtb_range(t,a,&b,x,&y);
+}
+static bool vtb_paste_values(Vtb*t,Value input){
+    int a,x;if(input.type!=VALUE_ARRAY||!vtb_origin(t,&a,&x))return false;
+    int h=input.array.length;
+    if(h<1||h>VTB_PATCH_MAX||h>t->count-a)return false;
+    Value first=input.array.elements[0];int w=first.type==VALUE_ARRAY?first.array.length:0;
+    if(w<1||w>t->cols-x||(size_t)h*w>VTB_PATCH_MAX)return false;
+    int n=h*w;VtbPatch*p=calloc(n,sizeof(*p));if(!p)return false;bool ok=true;
+    for(int r=0;r<h&&ok;r++){
+        Value row=input.array.elements[r];
+        if(row.type!=VALUE_ARRAY||row.array.length!=w){ok=false;break;}
+        for(int c=0;c<w&&ok;c++)ok=vtb_stage(t,p+r*w+c,t->order[a+r],x+c,row.array.elements[c],true);
+    }
+    if(ok)ok=vtb_apply(t,p,n);
+    vtb_patch_free(p,n);return ok;
+}
+static Value fn_vtable_range_paste(int argc,Value*argv){
+    Vtb*t=argc==2?vtb_get(argv[0]):NULL;if(!t)return hajimu_bool(false);
+    bool ok=vtb_paste_values(t,argv[1]);t->paste_failed=!ok;return hajimu_bool(ok);
+}
+/* TSVの貼り付けでは数式を評価しない。数値欄は十進数の有限リテラルだけ。 */
+static bool vtb_literal_number(const char*s,double*out){
+    const char*p=s;if(*p=='+'||*p=='-')p++;bool digits=false;
+    while(*p>='0'&&*p<='9'){digits=true;p++;}
+    if(*p=='.'){p++;while(*p>='0'&&*p<='9'){digits=true;p++;}}
+    if(!digits)return false;
+    if(*p=='e'||*p=='E'){
+        p++;if(*p=='+'||*p=='-')p++;if(*p<'0'||*p>'9')return false;
+        while(*p>='0'&&*p<='9')p++;
+    }
+    if(*p)return false;
+    char*end=NULL;double result=strtod(s,&end);
+    if(end!=p||!isfinite(result))return false;
+    if(result==0)for(const char*q=s;q<p&&*q!='e'&&*q!='E';q++)if(*q>='1'&&*q<='9')return false;
+    *out=result;return true;
+}
+static bool vtb_tsv_field(const char**cursor,char field[4097],size_t*len){
+    const char*p=*cursor;*len=0;bool quoted=*p=='"';if(quoted)p++;
+    while(*p){
+        char ch=*p;
+        if(quoted&&ch=='"'){
+            if(p[1]=='"'){p+=2;ch='"';}else{p++;quoted=false;break;}
+        }else{
+            if(ch=='\t'||ch=='\n'||ch=='\r'){if(quoted)return false;break;}p++;
+        }
+        if(*len>=4096)return false;
+        field[(*len)++]=ch;
+    }
+    if(quoted||(*p&&*p!='\t'&&*p!='\n'&&*p!='\r'))return false;
+    field[*len]=0;*cursor=p;return vtb_text_safe(field,*len);
+}
+/* LF/CRLF・タブ・引用符の二重化。既存表はセル内改行を扱わないため拒否する。 */
+static bool vtb_paste_tsv(Vtb*t,const char*input,size_t length){
+    if(!input||length>VTB_PASTE_MAX||strlen(input)!=length)return false;
+    int a,x;if(!vtb_origin(t,&a,&x))return false;
+    VtbPatch*p=calloc(VTB_PATCH_MAX,sizeof(*p));if(!p)return false;
+    int r=0,c=0,w=-1,n=0;bool ok=true;const char*cursor=input;
+    for(;;){
+        if(a+r>=t->count||x+c>=t->cols||n==VTB_PATCH_MAX){ok=false;break;}
+        char field[4097];size_t len;
+        if(!vtb_tsv_field(&cursor,field,&len)){ok=false;break;}
+        int row=t->order[a+r],col=x+c;
+        Value val={0};
+        if(vtb_cell(t,row,col)->numeric){
+            double number;if(!vtb_literal_number(field,&number)){ok=false;break;}val=hajimu_number(number);
+        }else{
+            val.type=VALUE_STRING;val.string.data=field;val.string.byte_length=(int)len;
+        }
+        if(!vtb_stage(t,p+n,row,col,val,true)){ok=false;break;}
+        n++;c++;
+        if(*cursor=='\t'){cursor++;continue;}
+        if(w<0)w=c;else if(w!=c){ok=false;break;}
+        if(!*cursor)break;
+        if(*cursor=='\r'&&cursor[1]!='\n'){ok=false;break;}
+        cursor+=*cursor=='\r'?2:1;
+        if(!*cursor)break;
+        r++;c=0;
+    }
+    if(ok)ok=vtb_apply(t,p,n);
+    vtb_patch_free(p,n);return ok;
+}
+static Value fn_vtable_paste_tsv(int argc,Value*argv){
+    Vtb*t=argc==2?vtb_get(argv[0]):NULL;
+    if(!t||argv[1].type!=VALUE_STRING||argv[1].string.byte_length<0)return hajimu_bool(false);
+    bool ok=vtb_paste_tsv(t,argv[1].string.data,argv[1].string.byte_length);
+    t->paste_failed=!ok;return hajimu_bool(ok);
+}
+static bool vtb_tsv_copy_field(VtbCsv*out,VtbCell*cell){
+    const char*s=cell->text,*first=s;
+    if(!vtb_text_safe(s,strlen(s)))return false;
+    while(*first==' ')first++;
+    bool escaped=!cell->numeric&&*first&&strchr("=+-@",*first)!=NULL;
+    bool quote=strchr(s,'"')!=NULL;
+    if(quote&&!vtb_csv_put(out,'"'))return false;
+    if(escaped&&!vtb_csv_put(out,'\''))return false;
+    for(;*s;s++)if((*s=='"'&&!vtb_csv_put(out,'"'))||!vtb_csv_put(out,*s))return false;
+    return !quote||vtb_csv_put(out,'"');
+}
+static Value fn_vtable_copy_tsv(int argc,Value*argv){
+    Vtb*t=argc==1?vtb_get(argv[0]):NULL;if(!t)return hajimu_null();
+    vtb_project(t);int a,b,x,y;
+    if(!vtb_range(t,&a,&b,&x,&y)||(size_t)(b-a+1)*(y-x+1)>VTB_PATCH_MAX)return hajimu_null();
+    VtbCsv out={0};
+    for(int r=a;r<=b;r++)for(int c=x;c<=y;c++){
+        if(!vtb_tsv_copy_field(&out,vtb_cell(t,t->order[r],c))||
+           (c<y&&!vtb_csv_put(&out,'\t'))||(c==y&&r<b&&!vtb_csv_put(&out,'\n'))||out.len>VTB_PASTE_MAX){
+           free(out.p);return hajimu_null();
+        }
+    }
+    Value result=hajimu_string(out.p?out.p:"");free(out.p);return result;
+}
+#ifndef HJP_VTABLE_CLIP_GET
+#define HJP_VTABLE_CLIP_GET hjp_get_clipboard_text
+#endif
+#ifndef HJP_VTABLE_CLIP_SET
+#define HJP_VTABLE_CLIP_SET hjp_set_clipboard_text
+#endif
 static Value fn_vtable_csv(int argc,Value *argv) {
     Vtb*t=argc==2?vtb_get(argv[0]):NULL;
     if(!t || argv[1].type!=VALUE_BOOL)return hajimu_null();
@@ -321,7 +508,7 @@ static void vtb_edit_draw(Vtb*t,uint32_t region,float x,float y,float w){
     if(result.type==VALUE_STRING)free(result.string.data);
 }
 static void vtb_keyboard(Vtb*t,bool focus,int page) {
-    if (!focus||!t->count||g_cur->focused||g_cur->nav_direction||g_cur->nav_transition||g_cur->composition[0])return;
+    if (!focus||!t->count||g_cur->focused||g_cur->nav_direction||g_cur->nav_transition||g_cur->composition[0]||g_cur->in.ime_committed)return;
     GuiInput*in=&g_cur->in;
     int rank=t->row<0?-1:t->rank[t->row],col=t->col<0?0:t->col;
     int next=rank;
@@ -330,10 +517,15 @@ static void vtb_keyboard(Vtb*t,bool focus,int page) {
     else if(in->last_key==HJPK_PAGEUP||in->last_key==HJPK_PAGEDOWN) {
         next=rank<0?0:fmax(0,fmin(t->count-1,rank+(in->last_key==HJPK_PAGEUP?-page:page)));in->last_key=0;
     } else if(in->key_c){
-        Value args[]={hajimu_number(t->handle),hajimu_bool(true)};
-        Value csv=fn_vtable_csv(2,args);
-        if(csv.type==VALUE_STRING){hjp_set_clipboard_text(csv.string.data);free(csv.string.data);}
+        Value arg=hajimu_number(t->handle);
+        Value tsv=fn_vtable_copy_tsv(1,&arg);
+        if(tsv.type==VALUE_STRING){HJP_VTABLE_CLIP_SET(tsv.string.data);free(tsv.string.data);}
         in->key_c=false;return;
+    } else if(in->key_v){
+        char*clip=HJP_VTABLE_CLIP_GET();
+        t->paste_failed=!clip||!vtb_paste_tsv(t,clip,strnlen(clip,VTB_PASTE_MAX+1));
+        if(clip)hjp_free(clip);
+        in->key_v=false;return;
     } else if(in->key_return&&rank>=0){
         vtb_edit_begin(t);in->key_return=false;in->last_key=0;return;
     } else return;
@@ -360,7 +552,10 @@ static Value fn_vtable_draw(int argc,Value *argv) {
     else if(editing)g_cur->in.clicked=false;
     bool focus=gui_nav_register(region,x,y,w,full);
     g_cur->in.clicked=clicked;
-    if(!vtb_editing(t))vtb_keyboard(t,focus,(int)fmax(1,(full-VTB_HEAD_H)/VTB_ROW_H));
+    if(active&&!vtb_editing(t)){
+        vtb_keyboard(t,focus,(int)fmax(1,(full-VTB_HEAD_H)/VTB_ROW_H));
+        vtb_project(t);
+    }
     if(t->reveal&&t->row>=0&&t->rank[t->row]>=0&&t->col>=freeze_cols) {
         int off=0;for(int c=0;c<t->col;c++)off+=t->width[c];
         if(off-t->horizontal<frozen)t->horizontal=off-frozen;
@@ -387,6 +582,7 @@ static Value fn_vtable_draw(int argc,Value *argv) {
             float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+cw,x+w);
             bool ax_sort=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,-1,c,3),t->header[c],
                 t->column==c?(t->direction>0?"昇順、押して降順":"降順、押して昇順"):"列で整列",vl,y,vr-vl,VTB_HEAD_H,active);
+            if(ax_sort&&g_cur->nav_enabled)g_cur->nav_focus=region;
             if(ax_sort||(active&&hh_visible&&g_cur->in.clicked&&gui_hit(g_cur->in.mx,g_cur->in.my,hx,hy,hw,hh)&&
                 g_cur->in.mx>=fmaxf(dx,x+(fixed?0:frozen))&&g_cur->in.mx<dx+cw)){
                 if(vtb_editing(t))vtb_edit_end(region);
@@ -438,11 +634,13 @@ static Value fn_vtable_draw(int argc,Value *argv) {
                 bool selected=k>=a&&k<=b&&c>=c0&&c<=c1;
                 vtb_cell_draw(dx,origin+k*VTB_ROW_H,colw,VTB_ROW_H,cell->text,selected);
                 char label[512],help[320];
-                gui_a11y_copy(label,sizeof(label),cell->text);gui_a11y_copy(help,sizeof(help),t->header[c]);
-                size_t used=strlen(help);snprintf(help+used,sizeof(help)-used,"、行%d、%s",k+1,selected?"選択中":"未選択");
+                gui_a11y_copy(label,sizeof(label),*cell->text?cell->text:"空欄");gui_a11y_copy(help,sizeof(help),t->header[c]);
+                size_t used=strlen(help);snprintf(help+used,sizeof(help)-used,"、行%d/%d、列%d/%d、%s",k+1,t->count,c+1,t->cols,selected?"選択中":"未選択");
                 float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+colw,x+w);
-                if(!(edit_visible&&g_cur->table_edit_row==t->order[k]&&g_cur->table_edit_col==c)&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,t->order[k],c,4),label,help,vl,origin+k*VTB_ROW_H,vr-vl,VTB_ROW_H,active))
+                if(!(edit_visible&&g_cur->table_edit_row==t->order[k]&&g_cur->table_edit_col==c)&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,t->order[k],c,4),label,help,vl,origin+k*VTB_ROW_H,vr-vl,VTB_ROW_H,active)){
                     vtb_select(t,t->order[k],c,false);
+                    if(g_cur->nav_enabled)g_cur->nav_focus=region;
+                }
             }
         }hjpRestore(vg);
     }
@@ -451,6 +649,9 @@ static Value fn_vtable_draw(int argc,Value *argv) {
     t->drawn=end>first?end-first:0;
     g_cur->lay.y=origin+t->count*VTB_ROW_H;
     fn_scroll_end(1,&slot);
+    if(t->paste_failed){
+        Value warning[]={hajimu_string("貼り付けできません。列の型、範囲、入力を確認してください。")};fn_text(1,warning);free(warning[0].string.data);
+    }
     if(vtb_editing(t)&&g_cur->table_edit_invalid){
         Value warning[]={hajimu_string("セルの値が不正です。修正してEnter、またはEscで取消。")};fn_text(1,warning);free(warning[0].string.data);
     }return hajimu_bool(true);

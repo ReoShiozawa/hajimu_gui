@@ -53,10 +53,10 @@ hajimu pkg audit
 [アクションの一括登録と検索](docs/ACTION_SEARCH.md)。256件までの日本語・英語検索、無効理由、重複ショートカットの抑止、実行を提供します。
 
 #### BOM・座標の仮想表（開発版）
-[仮想表の使い方](docs/VIRTUAL_TABLE.md)。最大5万行の数値／文字列データの整列、絞込み、範囲選択、固定列・横スクロールとCSVを提供します。
+[仮想表の使い方](docs/VIRTUAL_TABLE.md)。最大5万行の数値／文字列データの整列、絞込み、範囲選択、固定列・横スクロール、原子的なTSV/型付き矩形貼付とCSVを提供します。
 
 #### 部品・資料の可変高ツリー（開発版）
-[仮想ツリーの使い方](docs/VIRTUAL_TREE.md) / [5,002行の部品一覧サンプル](examples/virtual_parts_tree.jp)。
+[仮想ツリーの使い方](docs/VIRTUAL_TREE.md) / [5,002行の部品一覧サンプル](examples/virtual_parts_tree.jp)。表示の一括更新と画面外行情報の取得に対応。
 補足つきの行を高くしても、検索時は一致した行とその祖先を残し、画面に入る行だけを描画します。既存の固定高一覧・ツリーとは別のAPIです。
 
 #### 固定高一覧の仮想スクロール
@@ -619,3 +619,16 @@ jp-gui/
 ## ライセンス
 
 MIT License — 詳細は [LICENSE](LICENSE) を参照
+
+### 仮想コレクションの開発検証
+
+```sh
+HAJIMU=/path/to/hajimu GUI_PLUGIN=/path/to/hajimu_gui.hjp python3 tests/check_collection_batches.py
+HAJIMU_INCLUDE=/path/to/include tests/check-collection-batches.sh
+```
+
+2つの公式はじむ版（v1.5.2、v1.7.0）で、既存仮想表/ツリーAPIと新しい一括編集を検査します。
+macOSのCテストは実Cocoa/OpenGLを非表示ウィンドウで使用し、入力を合成フレームで与えます。
+キー操作のクリップボードはテスト用メモリに置き、利用者のOSクリップボードを書き換えません。
+COLLECTION_DRAW=0 を指定すると描画テストを省略します。手動OSのIME候補やVoiceOver、他OS、
+実製品の3D描画フレームとの比較ではありません。
