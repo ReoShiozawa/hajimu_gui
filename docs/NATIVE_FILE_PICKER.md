@@ -26,5 +26,8 @@ macOSではフォーカスを失う際にそのウィンドウの未確定IMEを
 HAJIMU_INCLUDE=/path/to/include sh tests/check-native-window-contract.sh：
 Cocoaの実ウィンドウを非表示で二つ作成し、合成したイベントで入力所有権・確定/取消・UTF-16範囲・再変換、
 ファイルURLと長いパスの配送・キュー上限・ファイル選択パネルのモードと取消/失敗の区別を検査します。
-実IME候補ウィンドウ、Finder実ドラッグ、OSパネルの手動操作、VoiceOver・Windows/TSF・Linux/XIMの
+非表示NSWindowへの削除キー配送、通知センター経由の未確定入力取消、ドラッグNSEventのヒットテスト、
+NSDraggingItemと専用ペーストボードからの受入、透明な非アクティブ親での3種のシート取消応答も検査します。
+変換中の文字列・NSDraggingInfo・選択成功URLは試験入力です。実IME候補ウィンドウ、Finder実ドラッグ、
+OSパネルの手動操作、VoiceOver・Windows/TSF・Linux/XIMの
 外部支援技術、Finder/Dock関連付けでの起動はこの試験では未確認です。
