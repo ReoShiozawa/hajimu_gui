@@ -456,18 +456,27 @@ static LRESULT CALLBACK hjp_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             /* Win64: HDROP は HANDLE (ポインタサイズ)。WPARAM から直接キャスト可 */
             HDROP hDrop = (HDROP)(UINT_PTR)wp;
             UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, NULL, 0);
-            for (UINT i = 0; i < count; i++) {
-                WCHAR wpath[MAX_PATH];
-                DragQueryFileW(hDrop, i, wpath, MAX_PATH);
-                /* UTF-16 → UTF-8 */
-                int len = WideCharToMultiByte(CP_UTF8, 0, wpath, -1, NULL, 0, NULL, NULL);
-                if (len <= 0) continue; /* 変換失敗はスキップ */
-                char *path = (char *)malloc((size_t)len);
-                if (!path) continue; /* OOM はスキップ */
-                WideCharToMultiByte(CP_UTF8, 0, wpath, -1, path, len, NULL, NULL);
-                ev.type = HJP_EVENT_DROPFILE;
-                ev.drop.file = path;
-                push_event(&ev);
+            /* 一括の選択として扱い、上限と変換失敗は切詰めでなく拒否する。 */
+            char *paths[HJP_DROP_FILES_MAX] = {0};
+            bool valid = count > 0 && count <= HJP_DROP_FILES_MAX && count <= hjp_native_free(&g_hjp.queue);
+            for (UINT i = 0; valid && i < count; i++) {
+                UINT units = DragQueryFileW(hDrop, i, NULL, 0);
+                if (!units || units >= HJP_DROP_PATH_MAX) { valid = false; break; }
+                WCHAR *wide = calloc((size_t)units + 1, sizeof(WCHAR));
+                if (!wide) { valid = false; break; }
+                if (DragQueryFileW(hDrop, i, wide, units + 1) != units) { free(wide); valid = false; break; }
+                int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, NULL, 0, NULL, NULL);
+                if (len > 1 && len <= HJP_DROP_PATH_MAX) paths[i] = malloc((size_t)len);
+                if (!paths[i] || WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, paths[i], len, NULL, NULL) != len)
+                    valid = false;
+                free(wide);
+            }
+            for (UINT i = 0; i < count && i < HJP_DROP_FILES_MAX; i++) {
+                if (valid) {
+                    ev.type = HJP_EVENT_DROPFILE;
+                    ev.drop.file = paths[i];
+                    push_event(&ev);
+                } else free(paths[i]);
             }
             DragFinish(hDrop);
             return 0;

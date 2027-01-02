@@ -413,6 +413,10 @@ typedef struct {
     char *input_text_storage;
     size_t input_text_capacity;
     uint64_t input_text_rejected;
+    bool native_focus_lost; /* IME確定はフォーカス喪失・回復の境界で区別する。 */
+    char *drop_files[HJP_DROP_FILES_MAX];
+    unsigned drop_file_count;
+    uint64_t drop_rejected;
     struct {
         char title[256];
         uint32_t restore_nav, restore_text;
@@ -533,6 +537,47 @@ static bool gui_apply_document_event(GuiApp *app, const HjpEvent *event);
 static bool gui_apply_accessibility_focus(GuiApp *app, const HjpEvent *event);
 static void gui_accessible_text(GuiTextBuf *tb, uint32_t id, const char *name,
     float x, float y, float w, float h, bool secure, bool multiline);
+/* 入力停止をOSの現在のkeyWindowに委ねない。描画している欄の所有者だけを停止する。 */
+static void gui_start_text_input(GuiApp *app) {
+#ifdef __APPLE__
+    if (app && app->window) hjp_start_text_input_window(app->window);
+#else
+    (void)app;
+    hjp_start_text_input();
+#endif
+}
+static void gui_stop_text_input(GuiApp *app) {
+#ifdef __APPLE__
+    if (app && app->window) hjp_stop_text_input_window(app->window);
+#else
+    (void)app;
+    hjp_stop_text_input();
+#endif
+}
+static void gui_drop_clear(GuiApp *app) {
+    for (unsigned i = 0; i < app->drop_file_count; i++) hjp_free(app->drop_files[i]);
+    memset(app->drop_files, 0, sizeof(app->drop_files));
+    app->drop_file_count = 0;
+}
+/* 完全なUTF-8パスだけを所有する。長い名前を別のファイル名に切り詰めない。 */
+static bool gui_drop_take(GuiApp *app, HjpEvent *event) {
+    if (event->type != HJP_EVENT_DROPFILE || !event->drop.file) return false;
+    size_t length = strnlen(event->drop.file, HJP_DROP_PATH_MAX);
+    bool valid = length > 0 && length < HJP_DROP_PATH_MAX && app->drop_file_count < HJP_DROP_FILES_MAX;
+    for (size_t i = 0; valid && i < length;) {
+        utf8proc_int32_t cp;
+        utf8proc_ssize_t n = utf8proc_iterate((const utf8proc_uint8_t*)event->drop.file + i, length - i, &cp);
+        if (n <= 0) valid = false;
+        else i += (size_t)n;
+    }
+    if (!valid) {
+        if (app->drop_rejected < UINT64_MAX) app->drop_rejected++;
+        return false; /* 呼出側がイベントの所有領域を解放する。 */
+    }
+    app->drop_files[app->drop_file_count++] = event->drop.file;
+    event->drop.file = NULL; /* 所有権移譲 */
+    return true;
+}
 static void gui_input_modifiers(GuiInput *input, HjpKeymod modifiers) {
 #ifdef __APPLE__
     input->mod_ctrl = (modifiers & HJP_KMOD_GUI) != 0;
@@ -633,6 +678,7 @@ static void gui_focus_cancel(GuiApp *app) {
 static void gui_begin_close(GuiApp *app) {
     gui_focus_cancel(app);
     hjp_event_queue_clear(&app->events);
+    gui_drop_clear(app);
     app->os_close_pending = false;
     app->running = false;
     app->closing = true;
@@ -787,7 +833,6 @@ static float    g_canvas_w  = 0, g_canvas_h  = 0;
 /* --- Phase 8: カスタムフォントサイズ (宣言は上部のGUI_FONT_SIZEマクロ近くに移動) --- */
 
 /* --- Phase 9: ドラッグ&ドロップ・クリップボード --- */
-#define GUI_MAX_DROP_FILES   32
 #define GUI_MAX_SHORTCUTS    64
 #define GUI_MAX_ANIM_SLOTS   64
 
@@ -800,8 +845,6 @@ typedef struct {
 
 static GuiDragSource g_drag = {0};
 static bool  g_drag_active      = false;
-static char  g_drop_files[GUI_MAX_DROP_FILES][512];
-static int   g_drop_file_count  = 0;
 static int   g_cursor_type      = 0;   /* 0=arrow,1=hand,2=ibeam,3=crosshair,4=all,5=WE,6=NS */
 static bool  g_auto_resize_cursor = false;
 static HjpCursor g_cursors[7] = {NULL};
@@ -1285,7 +1328,7 @@ static void gui_nav_focus_entry(int index) {
     if (!g_cur->nav_current[index].visible) return;
     uint32_t id = g_cur->nav_current[index].id;
     if (g_cur->focused != id) {
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
         g_cur->text_context_id = 0;
         g_cur->text_context_published = false;
     }
@@ -1297,7 +1340,7 @@ static void gui_nav_focus_entry(int index) {
         GuiTextBuf *tb = &g_cur->text_bufs[i];
         if (tb->id != id) continue;
         g_cur->focused = id;
-        hjp_start_text_input();
+        gui_start_text_input(g_cur);
 #ifdef __APPLE__
         bool collapsed = tb->sel_start == tb->sel_end;
         hjp_set_text_input_context(g_cur->window, tb->ax_secure ? 0 : id, tb->ax_secure ? "" : tb->buf,
@@ -1466,7 +1509,7 @@ static void gui_nav_end(void) {
     if (g_cur->nav_enabled && g_cur->nav_mouse_pending && !g_cur->nav_mouse_claimed) {
         g_cur->nav_focus = g_cur->focused = 0;
         g_cur->combo_open = 0;
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
     }
     bool requested = false;
     if (g_cur->focus_request && g_cur->focus_target && !g_cur->closing && !g_cur->composition[0]) {
@@ -1508,14 +1551,14 @@ static void gui_nav_end(void) {
     if (!found && !transition_pending && !(g_cur->modal_focus_pending && !g_cur->modal_focus_validate)) {
         if (g_cur->focused && g_cur->focused == g_cur->nav_focus) {
             g_cur->focused = 0;
-            hjp_stop_text_input();
+            gui_stop_text_input(g_cur);
         }
         g_cur->nav_focus = 0;
     }
     if (g_cur->modal_focus_pending && g_cur->modal_focus_validate && !transition_pending) {
         g_cur->focused = 0;
         g_cur->modal_focus_pending = false;
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
     }
 }
 
@@ -1561,7 +1604,7 @@ static bool gui_nav_register(uint32_t id, float x, float y, float w, float h) {
         if (g_cur->combo_open && g_cur->combo_open != id) g_cur->combo_open = 0;
         if (g_cur->focused && g_cur->focused != id) {
             g_cur->focused = 0;
-            hjp_stop_text_input();
+            gui_stop_text_input(g_cur);
         }
         g_cur->nav_focus = id;
     }
@@ -1575,13 +1618,13 @@ static void gui_nav_text(uint32_t id, float x, float y, float w, float h) {
         g_cur->modal_focus_pending = false;
     if (gui_nav_register(id, x, y, w, h) && g_cur->focused != id) {
         g_cur->focused = id;
-        hjp_start_text_input();
+        gui_start_text_input(g_cur);
     }
     for (int i = 0; i < g_cur->nav_current_count; i++)
         if (g_cur->nav_current[i].id == id) g_cur->nav_current[i].text = true;
     if (g_disabled && g_cur->focused == id) {
         g_cur->focused = 0;
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
     }
 #if defined(__APPLE__) || defined(_WIN32)
     if (g_cur->focused == id) hjp_set_text_input_rect(g_cur->window, x + GUI_INPUT_PAD, y, 1, h);
@@ -1824,6 +1867,15 @@ static Value fn_draw_loop(int argc, Value *argv) {
     }
 
     GuiApp *app = &g_apps[idx];
+    /* グローバルの描画スコープ/文字組版/GL状態を入れ子で破壊しない。
+     * 別ウィンドウのイベントは保留できるが同時描画はまだ別途必要。 */
+    bool other_loop = false;
+    for (int i = 0; i < GUI_MAX_APPS; i++)
+        if (&g_apps[i] != app && g_apps[i].loop_active) other_loop = true;
+    if (other_loop) {
+        fprintf(stderr, "[hajimu_gui] 描画ループ: 別アプリへの入れ子は未対応です\n");
+        return hajimu_null();
+    }
     if (app->loop_active) {
         fprintf(stderr, "[hajimu_gui] 描画ループ: 同じアプリへの再入はできません\n");
         return hajimu_null();
@@ -1863,19 +1915,15 @@ static Value fn_draw_loop(int argc, Value *argv) {
         app->in.key_down       = false;
         app->in.key_tab        = false;
         app->in.last_key       = 0;
-        g_drop_file_count      = 0;
+        gui_drop_clear(app);
         app->input_batch_pumped = false;
 
         HjpEvent ev;
         while (gui_poll_event(app, &ev)) {
             if (app->closing && ev.type != HJP_EVENT_WINDOWEVENT) {
-                if (ev.type == HJP_EVENT_DROPFILE && ev.drop.file) hjp_free(ev.drop.file);
-                /* 他ウィンドウを明示するAX/文書要求は通常の配送経路へ渡す。 */
-                bool other_window = ev.type == HJP_EVENT_ACCESSIBILITY_PRESS ? ev.accessibility.window != app->window :
-                    (ev.type == HJP_EVENT_TEXTREPLACE || ev.type == HJP_EVENT_TEXTSELECTION ||
-                     ev.type == HJP_EVENT_ACCESSIBILITY_FOCUS || ev.type == HJP_EVENT_ACCESSIBILITY_TEXTREPLACE ||
-                     ev.type == HJP_EVENT_ACCESSIBILITY_TEXTSELECTION) && ev.edit.window != app->window;
-                if (!other_window) continue;
+                /* gui_poll_eventで所有者は既に確定済み。終了中は入力を解放するだけ。 */
+                hjp_event_dispose(&ev);
+                continue;
             }
             switch (ev.type) {
             case HJP_EVENT_QUIT:
@@ -1926,14 +1974,19 @@ static Value fn_draw_loop(int argc, Value *argv) {
                     app->win_h = ev.window.data2;
                 }
                 if (ev.window.event == HJP_WINDOWEVENT_FOCUS_LOST) {
+                    app->native_focus_lost = true;
                     gui_focus_cancel(app);
+                    gui_ime_update(app, "");
+                    app->in.ime_committed = false;
+                    app->in.ime_target = 0;
                     app->in.down = false;
                     app->in.mod_ctrl = app->in.mod_shift = false;
                     app->active = app->text_drag = app->combo_open = 0;
                 }
+                if (ev.window.event == HJP_WINDOWEVENT_FOCUS_GAINED) app->native_focus_lost = false;
                 break;
             case HJP_EVENT_TEXTINPUT: {
-                if (ev.text.ime_result && !app->focused) break;
+                if (ev.text.ime_result && (!app->focused || app->native_focus_lost)) break;
                 if (gui_input_append(app, hjp_input_text(&ev)) && ev.text.ime_result) {
                     app->in.ime_committed = true;
                     app->in.ime_target = app->focused;
@@ -1941,13 +1994,14 @@ static Value fn_draw_loop(int argc, Value *argv) {
                 break;
             }
             case HJP_EVENT_TEXTEDITING:
-                gui_ime_event(app, &ev);
+                if (!app->native_focus_lost) gui_ime_event(app, &ev);
                 break;
             case HJP_EVENT_TEXTREPLACE:
             case HJP_EVENT_TEXTSELECTION:
             case HJP_EVENT_ACCESSIBILITY_TEXTREPLACE:
             case HJP_EVENT_ACCESSIBILITY_TEXTSELECTION:
             case HJP_EVENT_ACCESSIBILITY_FOCUS:
+                if (app->native_focus_lost && (ev.type == HJP_EVENT_TEXTREPLACE || ev.type == HJP_EVENT_TEXTSELECTION)) break;
                 for (int i = 0; i < GUI_MAX_APPS; i++) {
                     GuiApp *target = &g_apps[i];
                     if (target->window == ev.edit.window && target->window &&
@@ -2001,18 +2055,13 @@ static Value fn_draw_loop(int argc, Value *argv) {
                 app->in.last_key = k;
                 break;
             }
-            case HJP_EVENT_DROPFILE: {
-                if (g_drop_file_count < GUI_MAX_DROP_FILES && ev.drop.file) {
-                    snprintf(g_drop_files[g_drop_file_count],
-                             sizeof(g_drop_files[0]), "%s", ev.drop.file);
-                    g_drop_file_count++;
-                    hjp_free(ev.drop.file);
-                }
+            case HJP_EVENT_DROPFILE:
+                gui_drop_take(app, &ev);
                 break;
-            }
             default:
                 break;
             }
+            hjp_event_dispose(&ev);
         }
         if (!app->running && (!app->closing || gui_close_ready(app))) break;
 
@@ -2269,6 +2318,7 @@ static Value fn_input_state(int argc, Value *argv) {
     dict_set(&result, "OSキュー破棄入力数", hajimu_number(app ? (double)app->native_dropped : 0));
     dict_set(&result, "入力リセット待ち", hajimu_bool(app && app->events.blocked));
     dict_set(&result, "確定入力拒否数", hajimu_number(app ? (double)app->input_text_rejected : 0));
+    dict_set(&result, "ドロップ拒否数", hajimu_number(app ? (double)app->drop_rejected : 0));
     return result;
 }
 
@@ -2284,6 +2334,7 @@ static Value fn_app_quit(int argc, Value *argv) {
      * ここで vg/window を破棄すると、コールバック復帰後に解放済み領域へ触れてしまう。 */
     if (app->loop_active || g_cur == app) return hajimu_null();
     hjp_event_queue_clear(&app->events);
+    gui_drop_clear(app);
     gui_histories_close(app);
     free(app->input_text_storage);
     app->input_text_storage = NULL; app->input_text_capacity = 0;
@@ -3608,11 +3659,11 @@ static Value fn_text_input(int argc, Value *argv) {
         if (hov) {
             g_cur->focused = id;
             focused = true;
-            hjp_start_text_input();
+            gui_start_text_input(g_cur);
         } else if (focused) {
             g_cur->focused = 0;
             focused = false;
-            hjp_stop_text_input();
+            gui_stop_text_input(g_cur);
         }
     }
 
@@ -3748,8 +3799,8 @@ static Value fn_password_input(int argc, Value *argv) {
     bool focused = (g_cur->focused == id);
     bool hov = gui_text_hover(fx, y, fw, GUI_INPUT_H);
     if (g_cur->in.clicked) {
-        if (hov) { g_cur->focused = id; focused = true; hjp_start_text_input(); }
-        else if (focused) { g_cur->focused = 0; focused = false; hjp_stop_text_input(); }
+        if (hov) { g_cur->focused = id; focused = true; gui_start_text_input(g_cur); }
+        else if (focused) { g_cur->focused = 0; focused = false; gui_stop_text_input(g_cur); }
     }
     if (hov || g_cur->text_drag == id) {
         int offset = gui_text_hit_offset(vg, tb->buf, tb->buf + tb->len,
@@ -4020,8 +4071,8 @@ static Value fn_textarea(int argc, Value *argv) {
     bool focused = (g_cur->focused == id);
     bool hov = gui_text_hover(x, y, fw, fh);
     if (g_cur->in.clicked) {
-        if (hov) { g_cur->focused = id; focused = true; hjp_start_text_input(); }
-        else if (focused) { g_cur->focused = 0; focused = false; hjp_stop_text_input(); }
+        if (hov) { g_cur->focused = id; focused = true; gui_start_text_input(g_cur); }
+        else if (focused) { g_cur->focused = 0; focused = false; gui_stop_text_input(g_cur); }
     }
 
     if (focused || g_cur->text_drag == id) gui_textarea_navigate(tb, id, hov, x + GUI_INPUT_PAD, y + GUI_INPUT_PAD,
@@ -4305,7 +4356,7 @@ static Value fn_combobox(int argc, Value *argv) {
         }
         g_cur->combo_seen = is_open;
         g_cur->focused = 0;
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
         g_cur->in.clicked = false;
     }
     if (interactive && g_cur->nav_enabled && g_cur->nav_focus == id) {
@@ -5489,10 +5540,10 @@ static Value fn_modal_reserve(int argc, Value *argv) {
 #ifdef __APPLE__
         hjp_accessibility_begin(g_cur->window);
 #endif
-        hjp_stop_text_input();
+        gui_stop_text_input(g_cur);
         hjp_reset_input(g_cur->window);
         gui_ime_update(g_cur, "");
-        if (g_cur->focused) hjp_start_text_input();
+        if (g_cur->focused) gui_start_text_input(g_cur);
         snprintf(g_cur->modal_title, sizeof(g_cur->modal_title), "%s", count ? titles[count - 1] : "");
         g_cur->modal_input_delivered = false;
         g_cur->modal_input_saved = true;
@@ -6789,11 +6840,12 @@ static Value fn_file_drop_get(int argc, Value *argv) {
     Value arr;
     memset(&arr, 0, sizeof(arr));
     arr.type = VALUE_ARRAY;
-    arr.array.length = g_drop_file_count;
-    arr.array.capacity = g_drop_file_count > 0 ? g_drop_file_count : 1;
-    arr.array.elements = calloc(arr.array.capacity, sizeof(Value));
-    for (int i = 0; i < g_drop_file_count; i++)
-        arr.array.elements[i] = hajimu_string(g_drop_files[i]);
+    arr.array.length = g_cur ? (int)g_cur->drop_file_count : 0;
+    arr.array.capacity = arr.array.length > 0 ? arr.array.length : 1;
+    arr.array.elements = calloc((size_t)arr.array.capacity, sizeof(Value));
+    if (!arr.array.elements) return hajimu_null();
+    for (int i = 0; i < arr.array.length; i++)
+        arr.array.elements[i] = hajimu_string(g_cur->drop_files[i]);
     return arr;
 }
 

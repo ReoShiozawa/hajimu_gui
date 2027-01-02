@@ -438,7 +438,7 @@ static void vtb_edit_end(uint32_t next_focus){
         memset(&g_cur->text_bufs[--g_cur->text_buf_count],0,sizeof(GuiTextBuf));break;
     }
     if(g_cur->focused==id){
-        g_cur->focused=0;hjp_stop_text_input();gui_ime_update(g_cur,"");
+        g_cur->focused=0;gui_stop_text_input(g_cur);gui_ime_update(g_cur,"");
         g_cur->text_context_id=0;g_cur->text_context_published=false;
     }
     if(g_cur->nav_focus==id)g_cur->nav_focus=next_focus;
@@ -457,7 +457,7 @@ static bool vtb_edit_begin(Vtb*t){
     GuiTextBuf*tb=gui_get_text_buf(id,cell->text);if(!tb)return false;
     g_cur->table_edit_id=id;g_cur->table_edit_handle=t->handle;g_cur->table_edit_row=t->row;g_cur->table_edit_col=t->col;
     g_cur->table_edit_version=cell->version;g_cur->table_edit_invalid=false;
-    g_cur->focused=g_cur->nav_focus=id;hjp_start_text_input();
+    g_cur->focused=g_cur->nav_focus=id;gui_start_text_input(g_cur);
     tb->sel_start=0;tb->sel_end=tb->cursor=tb->len;t->reveal=true;
     g_cur->table_edit_seen=true;g_cur->in.clicked=false;
     return true;

@@ -280,6 +280,10 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 @property(nonatomic) NSUInteger documentAnchor;
 @property(nonatomic) NSUInteger documentCursor;
 @property(nonatomic) BOOL handledTextCommand;
+@property(nonatomic) BOOL nativeFocusLost;
+@property(nonatomic) BOOL textInputStopped;
+@property(nonatomic) BOOL suppressTextCallbacks;
+- (void)cancelTextContext;
 - (void)clearComposition;
 @property(nonatomic) NSRect inputRect;
 @property(nonatomic, assign) HjpWindow *ownerWindow;
@@ -430,6 +434,43 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
     return self;
 }
 
+/* ファイルURLだけを受け付ける。実体の読込・作成・移動は行わない。 */
+- (NSArray<NSURL *> *)hjpDroppedURLs:(id<NSDraggingInfo>)sender {
+    if (!self.ownerWindow || !(sender.draggingSourceOperationMask & NSDragOperationCopy)) return nil;
+    NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (!urls.count || urls.count > HJP_DROP_FILES_MAX) return nil;
+    for (NSURL *url in urls) {
+        const char *path = url.path.UTF8String;
+        if (!url.isFileURL || !path || !*path || strnlen(path,HJP_DROP_PATH_MAX) >= HJP_DROP_PATH_MAX) return nil;
+    }
+    return urls;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self hjpDroppedURLs:sender] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return [self draggingEntered:sender];
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSArray<NSURL *> *urls = [self hjpDroppedURLs:sender];
+    if (!urls || hjp_native_free(&g_hjp.queue) < urls.count) return NO;
+    /* 全パス確保後に登録。メモリ不足で一部分だけのドロップを発生させない。 */
+    char *paths[HJP_DROP_FILES_MAX] = {0};
+    for (NSUInteger i = 0; i < urls.count; i++) {
+        paths[i] = strdup(urls[i].path.UTF8String);
+        if (!paths[i]) {
+            for (NSUInteger j = 0; j < i; j++) free(paths[j]);
+            return NO;
+        }
+    }
+    for (NSUInteger i = 0; i < urls.count; i++) {
+        HjpEvent event = {.type=HJP_EVENT_DROPFILE};
+        event.drop.file = paths[i];
+        hjp__pushWindowEvent(self.ownerWindow, &event);
+    }
+    return YES;
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)canBecomeKeyView { return YES; }
 
@@ -600,6 +641,7 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 }
 
 - (void)insertText:(id)aString replacementRange:(NSRange)replacementRange {
+    if (!self.ownerWindow || self.nativeFocusLost || self.textInputStopped || self.suppressTextCallbacks) return;
     NSString *str = ([aString isKindOfClass:[NSAttributedString class]])
                     ? [aString string] : aString;
     if (self.documentID) {
@@ -623,11 +665,12 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
     if (hjp_native_free(&g_hjp.queue) < ([self hasMarkedText] ? 2u : 1u)) return;
     HjpEvent e = {0}; e.type = HJP_EVENT_TEXTINPUT;
     if (!hjp_input_set_text(&e, utf8)) return;
-    if ([self hasMarkedText]) [self clearComposition];
+    e.text.ime_result = [self hasMarkedText];
+    if (e.text.ime_result) [self clearComposition];
     hjp__pushWindowEvent(self.ownerWindow, &e);
 }
 - (void)doCommandBySelector:(SEL)aSelector {
-    if (!self.documentID || self.hasMarkedText) return;
+    if (!self.documentID || self.hasMarkedText || self.nativeFocusLost || self.textInputStopped || self.suppressTextCallbacks) return;
     NSString *name = NSStringFromSelector(aSelector);
     BOOL extend = [name hasSuffix:@"AndModifySelection:"];
     BOOL left = [name isEqualToString:@"moveLeft:"] || [name isEqualToString:@"moveLeftAndModifySelection:"];
@@ -671,6 +714,7 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
     self.inputDocument = @"";
 }
 - (void)setMarkedText:(id)aString selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    if (!self.ownerWindow || self.nativeFocusLost || self.textInputStopped || self.suppressTextCallbacks) return;
     NSRange range = self.documentID ? [self committedRange:replacementRange] : NSMakeRange(0, 0);
     if (range.location == NSNotFound) return;
     NSString *next = [aString isKindOfClass:[NSAttributedString class]] ? [aString string] : aString;
@@ -703,6 +747,18 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
     if (hadComposition) {
         HjpEvent e = {0}; e.type = HJP_EVENT_TEXTEDITING; hjp__pushWindowEvent(self.ownerWindow, &e);
     }
+}
+- (void)cancelTextContext {
+    /* discardMarkedTextが同期で確定通知を返しても本文に混ぜない。 */
+    self.suppressTextCallbacks = YES;
+    [self clearComposition];
+    self.documentID = 0;
+    self.inputDocument = @"";
+    self.documentSelection = NSMakeRange(0, 0);
+    self.documentCursor = self.documentAnchor = 0;
+    self.documentCapacity = 0;
+    [self.inputContext discardMarkedText];
+    self.suppressTextCallbacks = NO;
 }
 - (void)unmarkText {
     if ([self hasMarkedText]) [self insertText:self.composition replacementRange:NSMakeRange(NSNotFound, 0)];
@@ -768,6 +824,8 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 }
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     (void)notification;
+    if (!self.ownerWindow) return;
+    self.ownerWindow->glview.nativeFocusLost = NO;
     HjpEvent e = {0};
     e.type = HJP_EVENT_WINDOWEVENT;
     e.window.event = HJP_WINDOWEVENT_FOCUS_GAINED;
@@ -775,6 +833,9 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 }
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
+    if (!self.ownerWindow) return;
+    self.ownerWindow->glview.nativeFocusLost = YES;
+    [self.ownerWindow->glview cancelTextContext];
     HjpEvent e = {0};
     e.type = HJP_EVENT_WINDOWEVENT;
     e.window.event = HJP_WINDOWEVENT_FOCUS_LOST;
@@ -791,8 +852,10 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 @implementation HjpAppDelegate
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+#ifndef HJP_TEST_HIDDEN_NATIVE
     [[NSRunningApplication currentApplication]
         activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#endif
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     (void)sender;
@@ -811,7 +874,11 @@ bool hjp_init(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         /* activationPolicy は finishLaunching より前に設定する必要がある (macOS 10.14+) */
+#ifdef HJP_TEST_HIDDEN_NATIVE
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+#else
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+#endif
         g_hjp.appDelegate = [[HjpAppDelegate alloc] init];
         [NSApp setDelegate:g_hjp.appDelegate];
         /* メニューバー */
@@ -904,6 +971,8 @@ HjpWindow *hjp_window_create(const char *title, int x, int y, int w, int h, uint
             [win->glview setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
             if (flags & HJP_WINDOW_HIGHDPI)
                 [win->glview setWantsBestResolutionOpenGLSurface:YES];
+            win->glview.ownerWindow = win;
+            [win->glview registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
             [[win->nswin contentView] addSubview:win->glview];
             win->glctx = [win->glview openGLContext];
         }
@@ -1094,13 +1163,21 @@ void hjp_reset_input(HjpWindow *window) {
     g_hjp.mouseButtons = 0;
     hjp_set_text_input_context(window, 0, "", 0, 0, 0);
 }
+void hjp_start_text_input_window(HjpWindow *window) {
+    if (window && !window->glview.nativeFocusLost) window->glview.textInputStopped = NO;
+}
+void hjp_stop_text_input_window(HjpWindow *window) {
+    if (window) {
+        window->glview.textInputStopped = YES;
+        [window->glview cancelTextContext];
+    }
+}
 void hjp_stop_text_input(void) {
-    NSView *view = NSApp.keyWindow.contentView;
-    if ([view isKindOfClass:[HjpOpenGLView class]]) {
-        HjpOpenGLView *input = (HjpOpenGLView *)view;
-        [input clearComposition];
-        input.documentID = 0;
-        input.inputDocument = @"";
+    /* 旧APIの互換用。明示された所有者を使う新しいGUI経路を推奨する。 */
+    NSWindow *key = NSApp.keyWindow;
+    for (unsigned i = 0; key && i < HJP_NATIVE_WINDOWS; i++) {
+        HjpWindow *window = g_hjp.queue.lanes[i].window;
+        if (window && window->nswin == key) { hjp_stop_text_input_window(window); break; }
     }
 }
 
@@ -1109,12 +1186,10 @@ void hjp_set_text_input_context(HjpWindow *window, uint32_t id, const char *text
     HjpOpenGLView *view = window ? window->glview : nil;
     if (!view) return;
     if (!id) {
-        if (view.hasMarkedText) [view clearComposition];
-        view.documentID = 0;
-        view.inputDocument = @"";
+        if (view.documentID || view.hasMarkedText) [view cancelTextContext];
         return;
     }
-    if (!text) return;
+    if (!text || view.nativeFocusLost) return;
     size_t length = strlen(text);
     if (start < 0 || end < 0 || (size_t)start > length || (size_t)end > length || capacity <= 0 || length >= (size_t)capacity) return;
     NSString *document = [[NSString alloc] initWithUTF8String:text];
@@ -1122,9 +1197,10 @@ void hjp_set_text_input_context(HjpWindow *window, uint32_t id, const char *text
     NSString *finish = [[NSString alloc] initWithBytes:text length:end encoding:NSUTF8StringEncoding];
     if (!document || !prefix || !finish) return;
     if (view.documentID != id || ![view.inputDocument isEqualToString:document]) {
-        if (view.hasMarkedText) [view clearComposition];
+        if (view.hasMarkedText) [view cancelTextContext];
         view.inputDocument = document;
     }
+    view.textInputStopped = NO;
     view.documentID = id;
     view.documentCapacity = capacity;
     view.documentAnchor = prefix.length; view.documentCursor = finish.length;
@@ -1563,32 +1639,56 @@ void hjp_image_free(unsigned char *pixels) {
 }
 
 
-int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path){
-    (void)window;*path=NULL;
-    if(![NSThread isMainThread])return -1;
-    @autoreleasepool {
-        NSSavePanel *panel;
-        if(mode==1){
-            panel=[NSSavePanel savePanel];
-            panel.canCreateDirectories=YES;
-        }else{
-            NSOpenPanel *op=[NSOpenPanel openPanel];
-            op.canChooseFiles=mode==0;op.canChooseDirectories=mode==2;op.allowsMultipleSelection=NO;
-            panel=op;
-        }
-        if(!panel)return -1;
-        if(count&&mode!=2){
-            NSMutableArray<NSString*> *types=[NSMutableArray arrayWithCapacity:count];
-            for(int i=0;i<count;i++){NSString *ext=[NSString stringWithUTF8String:extension[i]];if(!ext)return -1;[types addObject:ext];}
+/* パネルの構築・応答の解釈を分離し、テストは実パネルを開かずに検証可能にする。 */
+static NSSavePanel *hjp__filePanel(int mode,const char *const *extension,int count) {
+    if (mode < 0 || mode > 2 || count < 0 || count > 16 || (count && (!extension || mode == 2))) return nil;
+    NSMutableArray<NSString *> *types = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (int i = 0; i < count; i++) {
+        const char *ext = extension[i];
+        if (!ext || !*ext || strnlen(ext,13) > 12) return nil;
+        for (const char *c=ext; *c; c++)
+            if (!( (*c>='a' && *c<='z') || (*c>='A' && *c<='Z') || (*c>='0' && *c<='9') )) return nil;
+        NSString *type = [NSString stringWithUTF8String:ext];
+        if (!type) return nil;
+        [types addObject:type];
+    }
+    NSSavePanel *panel;
+    if (mode == 1) {
+        panel = [NSSavePanel savePanel];
+        panel.canCreateDirectories = YES;
+    } else {
+        NSOpenPanel *open = [NSOpenPanel openPanel];
+        open.canChooseFiles = mode == 0; open.canChooseDirectories = mode == 2;
+        open.allowsMultipleSelection = NO;
+        panel = open;
+    }
+    if (!panel) return nil;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            panel.allowedFileTypes=types;
+    /* 拡張子なしの次回要求に、以前のフィルターを残さない。 */
+    panel.allowedFileTypes = count ? types : nil;
 #pragma clang diagnostic pop
-        }
-        /* NSSavePanelの標準上書き確認をそのまま利用する。ファイルは開かない。 */
-        if([panel runModal]!=NSModalResponseOK)return 0;
-        const char *utf8=panel.URL.path.UTF8String;
-        if(!utf8)return -1;
-        *path=strdup(utf8);return *path?1:-1;
+    return panel;
+}
+static int hjp__filePanelResult(NSModalResponse response, NSURL *url, char **path) {
+    if (!path) return -1;
+    *path = NULL;
+    if (response == NSModalResponseCancel) return 0;
+    if (response != NSModalResponseOK || !url.isFileURL) return -1;
+    const char *utf8 = url.path.UTF8String;
+    if (!utf8 || !*utf8 || strnlen(utf8,HJP_DROP_PATH_MAX) >= HJP_DROP_PATH_MAX) return -1;
+    *path = strdup(utf8);
+    return *path ? 1 : -1;
+}
+int hjp_choose_file(HjpWindow *window,int mode,const char *const *extension,int count,char **path) {
+    if (!path) return -1;
+    *path = NULL;
+    if (!window || ![NSThread isMainThread]) return -1;
+    @autoreleasepool {
+        NSSavePanel *panel = hjp__filePanel(mode,extension,count);
+        if (!panel) return -1;
+        /* 既存ファイルの確認はNSSavePanel。ここではパス取得のみで書込禁止。 */
+        NSModalResponse response = [panel runModal];
+        return hjp__filePanelResult(response,response == NSModalResponseOK ? panel.URL : nil,path);
     }
 }
