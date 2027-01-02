@@ -40,3 +40,14 @@ hajimu tests/test_api_status.jp
 Macの既存Cocoa契約試験ではネイティブNSTextInputClientのsetMarkedText/insertText、UTF-16の絵文字・日本語選択範囲とUTF-8編集イベント、NSAccessibilityElementの文書値・選択を実オブジェクトで呼び出しています。実物のIME候補ウィンドウやVoiceOver操作者を再現する試験ではない点を区別し、CIでもこの契約試験を追加しています。
 
 追加契約試験：HAJIMU_INCLUDE=/path/to/sdk sh tests/check-native-window-contract.sh。実Cocoaの非表示ウィンドウで、階層・行列・見出し・選択・固定列順・古いノードの無効化と、5万行ツリー/1万行表の実描画を検査します。macOS 26以降のAXHeading、旧OSは説明付き静的テキストです。外部VoiceOverの読上げ操作やOS権限許可は実行していません。
+
+既にAX権限のあるMacでは次の試験を実行できます。権限がなければ許可を要求せず終了コード77を返します。
+
+```sh
+HJP_EXTERNAL_AX=1 WINDOW_SANITIZE=1 HAJIMU_INCLUDE=/path/to/include sh tests/check-native-window-contract.sh
+```
+
+非表示のためテストアプリのAXChildren直下に実ビューを公開し、別プロセスから親PIDだけを検査します。
+表とアウトラインの可視行、親子関係、選択、行列数、階層と展開、セル名、操作一覧とAXPressの配送が対象です。
+表や行に押下を提示せず、操作可能なセルだけが押下を受け付けます。通常のウィンドウ探索、
+VoiceOverの読み順・発音・操作感は判定しません。

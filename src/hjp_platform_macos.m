@@ -362,10 +362,17 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
     if (!view.window) return NSZeroRect;
     return [view.window convertRectToScreen:[view convertRect:self.accessibilityFrameInParentSpace toView:nil]];
 }
+- (BOOL)canPressWidget {
+    return self.live && self.accessibilityEnabled && self.ownerView.ownerWindow &&
+        (self.semantic == HJP_AX_PLAIN || self.semantic == HJP_AX_CELL);
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress)) return [self canPressWidget];
+    return [super isAccessibilitySelectorAllowed:selector];
+}
 - (BOOL)accessibilityPerformPress {
     HjpOpenGLView *view = self.ownerView;
-    if (!self.live || !self.accessibilityEnabled || !view.ownerWindow ||
-        (self.semantic != HJP_AX_PLAIN && self.semantic != HJP_AX_CELL)) return NO;
+    if (![self canPressWidget]) return NO;
     HjpEvent e = {0};
     e.type = HJP_EVENT_ACCESSIBILITY_PRESS;
     e.accessibility.window = view.ownerWindow;
