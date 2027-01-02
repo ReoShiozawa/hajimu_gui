@@ -296,6 +296,15 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 @property(nonatomic, weak) HjpOpenGLView *ownerView;
 @property(nonatomic) uint32_t widgetID;
 @property(nonatomic) BOOL live;
+@property(nonatomic) int semantic;
+@property(nonatomic) NSInteger rowIndex,columnIndex,level,rowCount,columnCount;
+@property(nonatomic) BOOL semanticSelected,semanticDisclosed;
+@property(nonatomic,weak) HjpAccessibilityElement *semanticParent;
+@property(nonatomic,strong) NSMutableArray<HjpAccessibilityElement *> *semanticChildren;
+@property(nonatomic) uint32_t previousParent;
+@property(nonatomic) int previousSemantic;
+@property(nonatomic) NSInteger previousRow,previousColumn;
+@property(nonatomic) BOOL previousSelected,previousDisclosed;
 @end
 
 @interface HjpAccessibilityTextElement : HjpAccessibilityElement
@@ -305,15 +314,65 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 @property(nonatomic) BOOL secure;
 @end
 @implementation HjpAccessibilityElement
-- (id)accessibilityParent { return self.ownerView; }
+- (id)accessibilityParent { return self.semanticParent ?: self.ownerView; }
+- (NSArray *)accessibilityChildren { return self.live ? [self.semanticChildren copy] ?: @[] : @[]; }
+- (NSArray *)accessibilityRows {
+    if (!self.live || (self.semantic != HJP_AX_TABLE && self.semantic != HJP_AX_OUTLINE)) return @[];
+    NSMutableArray *rows=[NSMutableArray array];
+    for(HjpAccessibilityElement *child in self.semanticChildren) if(child.semantic==HJP_AX_ROW) [rows addObject:child];
+    return rows;
+}
+- (NSArray *)accessibilityVisibleRows { return [self accessibilityRows]; }
+- (NSArray *)accessibilitySelectedRows {
+    NSMutableArray *rows=[NSMutableArray array];
+    for(HjpAccessibilityElement *row in [self accessibilityRows]) if(row.semanticSelected) [rows addObject:row];
+    return rows;
+}
+- (NSArray *)accessibilitySelectedCells {
+    NSMutableArray *cells=[NSMutableArray array];
+    for(HjpAccessibilityElement *row in [self accessibilityRows])
+        for(HjpAccessibilityElement *cell in row.semanticChildren)
+            if(cell.semantic==HJP_AX_CELL&&cell.semanticSelected)[cells addObject:cell];
+    return cells;
+}
+- (id)accessibilityCellForColumn:(NSInteger)column row:(NSInteger)row {
+    if(column<0||row<0)return nil;
+    for(HjpAccessibilityElement *item in [self accessibilityRows])if(item.rowIndex==row)
+        for(HjpAccessibilityElement *cell in item.semanticChildren)
+            if(cell.semantic==HJP_AX_CELL&&cell.columnIndex==column)return cell;
+    return nil; /* 仮想化: 画面外の行を作成したり勝手にスクロールしない。 */
+}
+- (id)accessibilityHeader {
+    if (!self.live) return nil;
+    for(HjpAccessibilityElement *child in self.semanticChildren) if(child.semantic==HJP_AX_HEADER) return child;
+    return nil;
+}
+- (NSInteger)accessibilityIndex { return self.rowIndex; }
+- (NSInteger)accessibilityRowCount { return self.rowCount; }
+- (NSInteger)accessibilityColumnCount { return self.columnCount; }
+- (NSInteger)accessibilityDisclosureLevel { return self.level; }
+- (NSInteger)accessibilityHeadingLevel { return self.level; }
+- (BOOL)isAccessibilityDisclosed { return self.semanticDisclosed; }
+- (BOOL)isAccessibilitySelected { return self.semanticSelected; }
+- (NSRange)accessibilityRowIndexRange { return NSMakeRange(self.rowIndex<0?NSNotFound:(NSUInteger)self.rowIndex,self.rowIndex<0?0:1); }
+- (NSRange)accessibilityColumnIndexRange { return NSMakeRange(self.columnIndex<0?NSNotFound:(NSUInteger)self.columnIndex,self.columnIndex<0?0:1); }
+
 - (NSRect)accessibilityFrame {
     HjpOpenGLView *view = self.ownerView;
     if (!view.window) return NSZeroRect;
     return [view.window convertRectToScreen:[view convertRect:self.accessibilityFrameInParentSpace toView:nil]];
 }
+- (BOOL)canPressWidget {
+    return self.live && self.accessibilityEnabled && self.ownerView.ownerWindow &&
+        (self.semantic == HJP_AX_PLAIN || self.semantic == HJP_AX_CELL);
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress)) return [self canPressWidget];
+    return [super isAccessibilitySelectorAllowed:selector];
+}
 - (BOOL)accessibilityPerformPress {
     HjpOpenGLView *view = self.ownerView;
-    if (!self.live || !self.accessibilityEnabled || !view.ownerWindow) return NO;
+    if (![self canPressWidget]) return NO;
     HjpEvent e = {0};
     e.type = HJP_EVENT_ACCESSIBILITY_PRESS;
     e.accessibility.window = view.ownerWindow;
@@ -422,7 +481,11 @@ static int hjp__macKeyToScancode(unsigned short keyCode) {
 
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString *)accessibilityRole { return NSAccessibilityGroupRole; }
-- (NSArray *)accessibilityChildren { return self.accessiblePublished ?: @[]; }
+- (NSArray *)accessibilityChildren {
+    NSMutableArray *roots=[NSMutableArray array];
+    for(HjpAccessibilityElement *node in self.accessiblePublished) if(node.live && !node.semanticParent) [roots addObject:node];
+    return roots;
+}
 - (id)accessibilityFocusedUIElement {
     for (HjpAccessibilityElement *element in self.accessiblePublished)
         if ([element isKindOfClass:HjpAccessibilityTextElement.class] && [(HjpAccessibilityTextElement *)element isAccessibilityFocused]) return element;
@@ -1226,6 +1289,18 @@ void hjp_accessibility_begin(HjpWindow *window) {
         for (HjpAccessibilityElement *element in view.accessibleCache.allValues) {
             element.live = NO;
             element.accessibilityEnabled = NO;
+            element.previousParent = element.semanticParent.widgetID;
+            element.previousSemantic = element.semantic;
+            element.previousRow = element.rowIndex; element.previousColumn = element.columnIndex;
+            element.previousSelected = element.semanticSelected;
+            element.previousDisclosed = element.semanticDisclosed;
+            element.semanticParent = nil;
+            [element.semanticChildren removeAllObjects];
+            element.semantic = HJP_AX_PLAIN;
+            element.rowIndex = element.columnIndex = -1;
+            element.rowCount = element.columnCount = 0;
+            element.level = 0;
+            element.semanticSelected = element.semanticDisclosed = NO;
         }
     }
 }
@@ -1280,6 +1355,53 @@ bool hjp_accessibility_add(HjpWindow *window, uint32_t id, const char *name, con
         return true;
     }
 }
+/* 親と子を同一ウィンドウの今フレームの所有要素に限定する。
+ * Table/Outlineは可視行のみを公開し、全件数は別に返す。 */
+bool hjp_accessibility_structure(HjpWindow *window,uint32_t id,uint32_t parent,int kind,
+    int row,int column,int level,int rows,int columns,bool selected,bool disclosed) {
+    @autoreleasepool {
+        HjpOpenGLView *view=window?window->glview:nil;
+        HjpAccessibilityElement *node=view.accessibleCache[@(id)];
+        HjpAccessibilityElement *owner=parent?view.accessibleCache[@(parent)]:nil;
+        if(!node.live||kind<HJP_AX_PLAIN||kind>HJP_AX_HEADING||node==owner||
+           (parent&&(!owner.live||owner.semantic==HJP_AX_PLAIN||owner.semantic==HJP_AX_CELL||owner.semantic==HJP_AX_HEADING))||
+           row < -1 || column < -1 || level < 0 || rows < 0 || columns < 0) return false;
+        /* 親の種類を制限し、祖先をたどって循環も拒否する。 */
+        if ((kind==HJP_AX_TABLE||kind==HJP_AX_OUTLINE||kind==HJP_AX_HEADING)&&owner) return false;
+        if ((kind==HJP_AX_HEADER||kind==HJP_AX_ROW)&&(!owner||(owner.semantic!=HJP_AX_TABLE&&owner.semantic!=HJP_AX_OUTLINE))) return false;
+        if (kind==HJP_AX_CELL&&(!owner||(owner.semantic!=HJP_AX_ROW&&owner.semantic!=HJP_AX_HEADER))) return false;
+        if (kind==HJP_AX_PLAIN&&owner&&owner.semantic!=HJP_AX_ROW&&owner.semantic!=HJP_AX_HEADER) return false;
+        for(HjpAccessibilityElement *p=owner;p;p=p.semanticParent)if(p==node)return false;
+        if(node.semanticParent!=owner)[node.semanticParent.semanticChildren removeObjectIdenticalTo:node];
+        node.semanticParent=owner;
+        if(owner) {
+            if(!owner.semanticChildren)owner.semanticChildren=[NSMutableArray array];
+            if(![owner.semanticChildren containsObject:node])[owner.semanticChildren addObject:node];
+        }
+        node.semantic=kind;node.rowIndex=row;node.columnIndex=column;node.level=level;
+        node.rowCount=rows;node.columnCount=columns;node.semanticSelected=selected;node.semanticDisclosed=disclosed;
+        switch(kind){
+            case HJP_AX_TABLE:node.accessibilityRole=NSAccessibilityTableRole;break;
+            case HJP_AX_OUTLINE:node.accessibilityRole=NSAccessibilityOutlineRole;break;
+            case HJP_AX_ROW:node.accessibilityRole=NSAccessibilityRowRole;break;
+            case HJP_AX_CELL:node.accessibilityRole=NSAccessibilityCellRole;break;
+            case HJP_AX_HEADER:node.accessibilityRole=NSAccessibilityGroupRole;break;
+            case HJP_AX_HEADING:
+                /* macOS 26以前のSDKでもビルドできるよう、定数の公開名を利用する。 */
+                if(@available(macOS 26.0,*))node.accessibilityRole=@"AXHeading";
+                else node.accessibilityRole=NSAccessibilityStaticTextRole;
+                break;
+            default:break;
+        }
+        return true;
+    }
+}
+#ifdef HJP_TEST_NATIVE_QUEUE
+bool hjp_test_ax_structure(HjpWindow *window,uint32_t id,uint32_t parent,int kind,int row,int column) {
+    HjpAccessibilityElement *node=window->glview.accessibleCache[@(id)];
+    return node.live&&node.semanticParent.widgetID==parent&&node.semantic==kind&&node.rowIndex==row&&node.columnIndex==column;
+}
+#endif
 bool hjp_accessibility_text(HjpWindow *window, uint32_t id, const char *name, const char *help,
     const char *text, int start, int end, float x, float y, float w, float h,
     bool enabled, bool focused, bool secure, bool multiline) {
@@ -1315,8 +1437,33 @@ void hjp_accessibility_end(HjpWindow *window) {
             if (!view.accessibleCache[key].live) [view.accessibleCache removeObjectForKey:key];
         NSArray *next = [view.accessibleFrame copy];
         BOOL changed = ![view.accessiblePublished isEqualToArray:next];
+        NSMutableSet<HjpAccessibilityElement *> *rowChanges=nil,*cellChanges=nil;
+        for(HjpAccessibilityElement *node in next) {
+            if(node.previousParent!=node.semanticParent.widgetID || node.previousSemantic!=node.semantic ||
+               (node.semantic!=HJP_AX_PLAIN&&(node.previousRow!=node.rowIndex || node.previousColumn!=node.columnIndex ||
+                node.previousDisclosed!=node.semanticDisclosed)))changed=YES;
+            if(node.semanticSelected!=node.previousSelected && node.semanticParent){
+                HjpAccessibilityElement *owner=node.semanticParent;
+                if(node.semantic==HJP_AX_ROW){
+                    if(!rowChanges)rowChanges=[NSMutableSet set];
+                    [rowChanges addObject:owner];
+                } else if(node.semantic==HJP_AX_CELL&&owner.semanticParent){
+                    if(!cellChanges)cellChanges=[NSMutableSet set];
+                    [cellChanges addObject:owner.semanticParent];
+                }
+            }
+            /* 固定列を後で描いても、支援技術の読む順番は左から右。 */
+            [node.semanticChildren sortUsingComparator:^NSComparisonResult(HjpAccessibilityElement *a,HjpAccessibilityElement *b){
+                NSInteger x=(node.semantic==HJP_AX_TABLE||node.semantic==HJP_AX_OUTLINE)?a.rowIndex:a.columnIndex;
+                NSInteger y=(node.semantic==HJP_AX_TABLE||node.semantic==HJP_AX_OUTLINE)?b.rowIndex:b.columnIndex;
+                if(x<y)return NSOrderedAscending;if(x>y)return NSOrderedDescending;return NSOrderedSame;
+            }];
+        }
         view.accessiblePublished = next;
         if (changed) NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+        /* 1表につき各1回。大きな範囲選択でOS通知を列挙しない。 */
+        for(HjpAccessibilityElement *node in rowChanges)NSAccessibilityPostNotification(node,NSAccessibilitySelectedRowsChangedNotification);
+        for(HjpAccessibilityElement *node in cellChanges)NSAccessibilityPostNotification(node,NSAccessibilitySelectedCellsChangedNotification);
     }
 }
 

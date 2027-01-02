@@ -20,6 +20,25 @@ static bool collection_ax(uint32_t id,const char*name,const char*help,float x,fl
 #endif
     return false;
 }
+/* 描画済みの行とセルをOSへ構造化して公開する。通常の描画/Press IDは変更しない。 */
+static bool collection_node(uint32_t id,uint32_t parent,int kind,int row,int col,int level,int rows,int cols,
+    const char*label,float x,float y,float w,float h,bool active,bool selected,bool disclosed) {
+#ifdef __APPLE__
+    if(!g_cur||g_cur->closing||(g_cur->modal_title[0]&&!g_cur->modal_entered)||!gui_visible_rect(&x,&y,&w,&h))return false;
+    return hjp_accessibility_add(g_cur->window,id,label,"",0,x,y,w,h,active,false)&&
+        hjp_accessibility_structure(g_cur->window,id,parent,kind,row,col,level,rows,cols,selected,disclosed);
+#else
+    (void)id;(void)parent;(void)kind;(void)row;(void)col;(void)level;(void)rows;(void)cols;
+    (void)label;(void)x;(void)y;(void)w;(void)h;(void)active;(void)selected;(void)disclosed;return false;
+#endif
+}
+static void collection_link(uint32_t id,uint32_t parent,int kind,int row,int col,bool selected) {
+#ifdef __APPLE__
+    if(parent)hjp_accessibility_structure(g_cur->window,id,parent,kind,row,col,0,0,0,selected,false);
+#else
+    (void)id;(void)parent;(void)kind;(void)row;(void)col;(void)selected;
+#endif
+}
 enum { VT_SLOTS = 16, VT_ROWS = 50000, VT_LABEL_BYTES = 4096, VT_TEXT_BUDGET = 8 * 1024 * 1024 };
 typedef struct {
     char *label, *detail;
@@ -379,15 +398,27 @@ static Value fn_vtree_draw(int argc, Value *argv) {
     sr->scroll_y = fmaxf(0, fminf(sr->scroll_y, total-h)); origin = y - sr->scroll_y;
     bool pointer = visible && active && gui_hit(g_cur->in.mx, g_cur->in.my, cx,cy,cw,ch);
     bool filtered = t->query && *t->query;
+    uint32_t ax_root=collection_ax_id(gui_hash(argv[1].string.data),t->handle,-1,-1,10);
+    bool ax_outline=visible&&collection_node(ax_root,0,HJP_AX_OUTLINE,-1,-1,0,t->count,1,
+        argv[1].string.data,cx,cy,cw,ch,active,false,false);
     t->drawn = 0;
     if (visible) for (int k = vt_rank_at(t, cy-origin); k < t->count && origin+t->top[k] < cy+ch; ++k) {
         int i = t->order[k]; VTreeRow *r = &t->rows[i]; float ry = origin + t->top[k];
         bool hover = pointer && g_cur->in.my >= ry && g_cur->in.my < ry+r->height;
         char desc[160];snprintf(desc,sizeof(desc),"階層%d、表示%d/%d、%s",r->depth+1,k+1,t->count,r->chosen?"選択中":"未選択");
         float cut=r->child>=0?fminf(w,fminf(r->depth*16.f,w*.45f)+25):0;
-        bool ax_move=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,1),r->label,desc,x+cut,ry,w-cut,r->height,active);
-        bool ax_open=r->child>=0&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,2),
+        uint32_t row_id=collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,-1,11);
+        bool axis_row=ax_outline&&collection_node(row_id,ax_root,HJP_AX_ROW,k,-1,r->depth,0,0,
+            r->label,x,ry,w,r->height,active,r->chosen,filtered||r->open);
+        uint32_t select_id=collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,1);
+        uint32_t open_id=collection_ax_id(gui_hash(argv[1].string.data),t->handle,i,0,2);
+        bool ax_move=collection_ax(select_id,r->label,desc,x+cut,ry,w-cut,r->height,active);
+        bool ax_open=r->child>=0&&collection_ax(open_id,
           filtered?"検索による展開":r->open?"枝を閉じる":"枝を開く",r->label,x,ry,cut,r->height,active&&!filtered);
+        if(axis_row){
+            collection_link(select_id,row_id,HJP_AX_PLAIN,k,0,r->chosen);
+            if(r->child>=0)collection_link(open_id,row_id,HJP_AX_PLAIN,k,1,false);
+        }
         if(ax_move||ax_open){
             vt_choose(t,i,false,false);
             if(g_cur->nav_enabled)g_cur->nav_focus=gui_hash(argv[1].string.data);

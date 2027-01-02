@@ -270,6 +270,8 @@ void hjp_reset_input(HjpWindow *window);
 #if defined(__APPLE__) || defined(_WIN32)
 void hjp_set_text_input_rect(HjpWindow *window, float x, float y, float w, float h);
 #endif
+/* AXの構造は可視要素だけ。画面外のデータは仮想化したまま保持する。 */
+enum { HJP_AX_PLAIN=0, HJP_AX_TABLE, HJP_AX_OUTLINE, HJP_AX_ROW, HJP_AX_CELL, HJP_AX_HEADER, HJP_AX_HEADING };
 #ifdef __APPLE__
 void hjp_start_text_input_window(HjpWindow *window);
 void hjp_stop_text_input_window(HjpWindow *window);
@@ -277,6 +279,9 @@ void hjp_set_text_input_context(HjpWindow *window, uint32_t id, const char *text
                                int start, int end, int capacity);
 void hjp_accessibility_begin(HjpWindow *window);
 void hjp_accessibility_end(HjpWindow *window);
+bool hjp_accessibility_structure(HjpWindow *window,uint32_t id,uint32_t parent,int kind,
+    int row,int column,int level,int rows,int columns,bool selected,bool disclosed);
+
 int hjp_accessibility_window_id(HjpWindow *window);
 bool hjp_accessibility_announce(HjpWindow *window, const char *text);
 bool hjp_accessibility_add(HjpWindow *window, uint32_t id, const char *name, const char *help,

@@ -1,6 +1,72 @@
 /* 本人の操作・クリップボードを使わず、実Cocoaの文書/ウィンドウ/ファイルURL契約を検査。 */
 #include "../src/hjp_platform_macos.m"
 #include <assert.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+// Hidden windows are not in AXWindows. Export only the fixture view at the app root.
+@interface FixtureApplication : NSApplication
+@property(strong) NSView *fixture;
+@end
+@implementation FixtureApplication
+- (NSArray *)accessibilityChildren {
+    return self.fixture ? @[self.fixture] : [super accessibilityChildren];
+}
+@end
+
+static id attr(id element, NSString *key) {
+    CFTypeRef value=NULL;
+    AXError err=AXUIElementCopyAttributeValue((__bridge AXUIElementRef)element,
+        (__bridge CFStringRef)key,&value);
+    if(err) fprintf(stderr,"%s: AX error %d\n",key.UTF8String,err);
+    assert(!err && value);
+    return CFBridgingRelease(value);
+}
+static BOOL offers_press(id element) {
+    CFArrayRef actions=NULL;
+    assert(AXUIElementCopyActionNames((__bridge AXUIElementRef)element,&actions)==kAXErrorSuccess);
+    NSArray *names=CFBridgingRelease(actions);
+    return [names containsObject:@"AXPress"];
+}
+static void inspect_parent(BOOL outline) {
+    id app=CFBridgingRelease(AXUIElementCreateApplication(getppid()));
+    id view=[attr(app,@"AXChildren") firstObject];
+    assert([attr(view,@"AXRole") isEqual:@"AXGroup"]);
+    id collection=[attr(view,@"AXChildren") firstObject];
+    assert([attr(collection,@"AXRole") isEqual: (outline ? @"AXOutline" : @"AXTable")]);
+    NSArray *rows=attr(collection,@"AXRows");
+    assert(rows.count==1 && [attr(rows[0],@"AXRole") isEqual:@"AXRow"]);
+    assert([attr(rows[0],@"AXParent") isEqual:collection]);
+    assert([attr(collection,@"AXSelectedRows") isEqual:rows]);
+    assert(!offers_press(collection) && !offers_press(rows[0]));
+    if(outline) {
+        assert([attr(rows[0],@"AXDisclosureLevel") integerValue]==3);
+        assert([attr(rows[0],@"AXDisclosing") boolValue]);
+        return;
+    }
+    assert([attr(collection,@"AXRowCount") integerValue]==10000);
+    assert([attr(collection,@"AXColumnCount") integerValue]==12);
+    NSArray *cells=attr(rows[0],@"AXChildren");
+    assert(cells.count==2 && [attr(cells[1],@"AXRole") isEqual:@"AXCell"]);
+    assert([attr(collection,@"AXSelectedCells") isEqual:@[cells[1]]]);
+    assert(offers_press(cells[1]));
+    assert([attr(cells[1],@"AXDescription") isEqual:@"見本"]);
+    assert(AXUIElementPerformAction((__bridge AXUIElementRef)cells[1],kAXPressAction)==kAXErrorSuccess);
+}
+static void external_ax(NSView *view,BOOL outline) {
+    if(!getenv("HJP_EXTERNAL_AX")) return;
+    FixtureApplication *app=(FixtureApplication *)NSApp;
+    app.fixture=view;
+    NSTask *client=[NSTask new];
+    client.executableURL=[NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments[0]];
+    client.arguments=@[outline ? @"outline" : @"table"];
+    assert([client launchAndReturnError:nil]);
+    NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:10];
+    while(client.running && limit.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(!client.running && client.terminationStatus==0);
+    app.fixture=nil;
+    puts(outline ? "External AX outline PASS" : "External AX table PASS");
+}
 
 @interface HjpFakeDrag : NSObject
 @property(nonatomic,strong) NSPasteboard *draggingPasteboard;
@@ -185,14 +251,65 @@ static void panel_contract(void) {
     assert(hjp__filePanelResult(NSModalResponseOK,u,&p)==1&&!strcmp(p,u.path.UTF8String));free(p);
     puts("Cocoa sheets: open/directory/save cancellation, filters and no-write URL projection PASS");
 }
-int main(void) {
+static void ax_contract(HjpWindow *a,HjpWindow *b) {
+    hjp_accessibility_begin(a);hjp_accessibility_begin(b);
+    for(unsigned id=1;id<=7;id++)
+        assert(hjp_accessibility_add(a,id,"見本","",0,10,10+id*20,100,20,true,false));
+    assert(hjp_accessibility_structure(a,1,0,HJP_AX_TABLE,-1,-1,0,10000,12,false,false));
+    assert(hjp_accessibility_structure(a,2,1,HJP_AX_ROW,9998,-1,0,0,0,true,false));
+    assert(hjp_accessibility_structure(a,3,2,HJP_AX_CELL,9998,3,0,0,0,true,false));
+    assert(hjp_accessibility_structure(a,4,2,HJP_AX_CELL,9998,0,0,0,0,false,false));
+    assert(hjp_accessibility_structure(a,5,1,HJP_AX_HEADER,-1,-1,0,0,0,false,false));
+    assert(hjp_accessibility_structure(a,6,5,HJP_AX_PLAIN,-1,3,0,0,0,false,false));
+    assert(hjp_accessibility_structure(a,7,0,HJP_AX_HEADING,-1,-1,2,0,0,false,false));
+    assert(!hjp_accessibility_structure(a,1,2,HJP_AX_TABLE,-1,-1,0,0,0,false,false));
+    assert(!hjp_accessibility_structure(b,3,2,HJP_AX_CELL,0,0,0,0,0,false,false));
+    hjp_accessibility_end(a);hjp_accessibility_end(b);
+    HjpOpenGLView *view=a->glview;
+    assert(view.accessibilityChildren.count==2&&b->glview.accessibilityChildren.count==0);
+    HjpAccessibilityElement *table=view.accessibleCache[@1],*row=view.accessibleCache[@2],*cell=view.accessibleCache[@3],*head=view.accessibleCache[@5];
+    assert([table.accessibilityRole isEqual:NSAccessibilityTableRole]);
+    assert(table.accessibilityRowCount==10000&&table.accessibilityColumnCount==12);
+    assert(table.accessibilityRows.count==1&&table.accessibilitySelectedRows[0]==row&&table.accessibilityHeader==head);
+    assert(row.accessibilityParent==table&&cell.accessibilityParent==row&&[cell.accessibilityRole isEqual:NSAccessibilityCellRole]);
+    assert(row.accessibilityChildren[0]==view.accessibleCache[@4]&&row.accessibilityChildren[1]==cell);
+    assert(cell.accessibilityRowIndexRange.location==9998&&cell.accessibilityColumnIndexRange.location==3&&cell.isAccessibilitySelected);
+    assert(table.accessibilitySelectedCells.count==1&&table.accessibilitySelectedCells[0]==cell);
+    assert([table accessibilityCellForColumn:3 row:9998]==cell&&![table accessibilityCellForColumn:3 row:0]);
+    assert(![table accessibilityPerformPress]&&![row accessibilityPerformPress]&&[cell accessibilityPerformPress]);
+    HjpEvent e;assert(take(a,HJP_EVENT_ACCESSIBILITY_PRESS,&e)&&e.accessibility.id==3);hjp_native_dispose(&e);
+    HjpAccessibilityElement *heading=view.accessibleCache[@7];
+    assert(heading.accessibilityHeadingLevel==2&&![heading accessibilityPerformPress]);
+    external_ax(view,NO);
+    if(getenv("HJP_EXTERNAL_AX")) {
+        assert(take(a,HJP_EVENT_ACCESSIBILITY_PRESS,&e)&&e.accessibility.id==3);
+        hjp_native_dispose(&e);
+    }
+    hjp_accessibility_begin(a);
+    assert(hjp_accessibility_add(a,1,"見本","",0,10,10,100,20,true,false));
+    assert(hjp_accessibility_structure(a,1,0,HJP_AX_OUTLINE,-1,-1,0,400,1,false,false));
+    assert(hjp_accessibility_add(a,2,"枝","",0,10,30,100,20,true,false));
+    assert(hjp_accessibility_structure(a,2,1,HJP_AX_ROW,12,-1,3,0,0,true,true));
+    hjp_accessibility_end(a);
+    assert(view.accessibilityChildren.count==1&&view.accessibilityChildren[0]==table);
+    assert(table.accessibilityRows[0]==row&&row.accessibilityDisclosureLevel==3&&row.isAccessibilityDisclosed);
+    assert(!cell.live&&![cell accessibilityPerformPress]&&row.accessibilityChildren.count==0);
+    external_ax(view,YES);
+    puts("Cocoa AX semantics: visible table/outline rows, header, sorted cells, heading, selection, stale/foreign/cycle refusal PASS");
+}
+int main(int argc,char **argv) {
     @autoreleasepool {
+        if(getenv("HJP_EXTERNAL_AX")) {
+            if(!AXIsProcessTrusted()) { fputs("External AX NOT RUN: no permission\n",stderr); return 77; }
+            if(argc==2) { inspect_parent(!strcmp(argv[1],"outline")); return 0; }
+            [FixtureApplication sharedApplication];
+        }
         assert(hjp_init());
         HjpWindow *a=hjp_window_create("Window test A",0,0,360,240,HJP_WINDOW_OPENGL);
         HjpWindow *b=hjp_window_create("Window test B",0,0,400,300,HJP_WINDOW_OPENGL);
         assert(a&&b&&a->glview&&b->glview&&a->windowId!=b->windowId);
         assert(!a->nswin.visible&&!b->nswin.visible);
-        drain();text_contexts(a,b);dispatch_key(a,b);file_urls(a,b);panel_contract();
+        drain();text_contexts(a,b);dispatch_key(a,b);file_urls(a,b);panel_contract();ax_contract(a,b);
         hjp_window_destroy(a);hjp_window_destroy(b);hjp_quit();
     }
 }

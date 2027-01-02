@@ -573,6 +573,12 @@ static Value fn_vtable_draw(int argc,Value *argv) {
     Hjpcontext*vg=g_cur->vg;
     float hx=x,hy=y,hw=w,hh=VTB_HEAD_H;
     bool hh_visible=gui_visible_rect(&hx,&hy,&hw,&hh);
+    uint32_t root_id=collection_ax_id(region,t->handle,-1,-1,12);
+    uint32_t header_id=collection_ax_id(region,t->handle,-1,-1,13);
+    bool ax_table=collection_node(root_id,0,HJP_AX_TABLE,-1,-1,0,t->count,t->cols,argv[1].string.data,
+        x,y,w,full,active,false,false);
+    bool ax_header=ax_table&&hh_visible&&collection_node(header_id,root_id,HJP_AX_HEADER,-1,-1,0,0,0,"列見出し",
+        hx,hy,hw,hh,active,false,false);
     for(int pass=0;pass<2;pass++) {
         hjpSave(vg);hjpIntersectScissor(vg,pass?x:x+frozen,y,pass?frozen:w-frozen,VTB_HEAD_H);
         int off=0;for(int c=0;c<t->cols;c++){
@@ -580,8 +586,10 @@ static Value fn_vtable_draw(int argc,Value *argv) {
             if(fixed!=(pass==1)||dx+cw<=x+(fixed?0:frozen)||dx>=x+w)continue;
             vtb_cell_draw(dx,y,cw,VTB_HEAD_H,t->header[c],t->column==c);
             float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+cw,x+w);
-            bool ax_sort=collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,-1,c,3),t->header[c],
+            uint32_t header_cell=collection_ax_id(region,t->handle,-1,c,3);
+            bool ax_sort=collection_ax(header_cell,t->header[c],
                 t->column==c?(t->direction>0?"昇順、押して降順":"降順、押して昇順"):"列で整列",vl,y,vr-vl,VTB_HEAD_H,active);
+            if(ax_header)collection_link(header_cell,header_id,HJP_AX_PLAIN,-1,c,false);
             if(ax_sort&&g_cur->nav_enabled)g_cur->nav_focus=region;
             if(ax_sort||(active&&hh_visible&&g_cur->in.clicked&&gui_hit(g_cur->in.mx,g_cur->in.my,hx,hy,hw,hh)&&
                 g_cur->in.mx>=fmaxf(dx,x+(fixed?0:frozen))&&g_cur->in.mx<dx+cw)){
@@ -627,6 +635,10 @@ static Value fn_vtable_draw(int argc,Value *argv) {
     for(int pass=0;pass<2;pass++){
         hjpSave(vg);hjpIntersectScissor(vg,pass?x:x+frozen,sr->y,pass?frozen:w-frozen,sr->h);
         for(int k=first;k<end;k++){
+            uint32_t row_id=collection_ax_id(region,t->handle,t->order[k],-1,14);
+            char row_label[48];snprintf(row_label,sizeof(row_label),"行%d",k+1);
+            bool ax_row=ax_table&&collection_node(row_id,root_id,HJP_AX_ROW,k,-1,0,0,0,row_label,
+                x,origin+k*VTB_ROW_H,w,VTB_ROW_H,active,k>=a&&k<=b&&c0==0&&c1==t->cols-1,false);
             int off=0;for(int c=0;c<t->cols;c++){
                 bool fixed=c<freeze_cols;int colw=t->width[c];float dx=x+off-(fixed?0:(float)t->horizontal);off+=colw;
                 if(fixed!=(pass==1)||dx+colw<=x+(fixed?0:frozen)||dx>=x+w)continue;
@@ -637,14 +649,21 @@ static Value fn_vtable_draw(int argc,Value *argv) {
                 gui_a11y_copy(label,sizeof(label),*cell->text?cell->text:"空欄");gui_a11y_copy(help,sizeof(help),t->header[c]);
                 size_t used=strlen(help);snprintf(help+used,sizeof(help)-used,"、行%d/%d、列%d/%d、%s",k+1,t->count,c+1,t->cols,selected?"選択中":"未選択");
                 float vl=fmaxf(dx,x+(fixed?0:frozen)),vr=fminf(dx+colw,x+w);
-                if(!(edit_visible&&g_cur->table_edit_row==t->order[k]&&g_cur->table_edit_col==c)&&collection_ax(collection_ax_id(gui_hash(argv[1].string.data),t->handle,t->order[k],c,4),label,help,vl,origin+k*VTB_ROW_H,vr-vl,VTB_ROW_H,active)){
+                uint32_t cell_id=collection_ax_id(region,t->handle,t->order[k],c,4);
+                if(!(edit_visible&&g_cur->table_edit_row==t->order[k]&&g_cur->table_edit_col==c)&&collection_ax(cell_id,label,help,vl,origin+k*VTB_ROW_H,vr-vl,VTB_ROW_H,active)){
                     vtb_select(t,t->order[k],c,false);
                     if(g_cur->nav_enabled)g_cur->nav_focus=region;
                 }
+                if(ax_row)collection_link(cell_id,row_id,HJP_AX_CELL,k,c,selected);
             }
         }hjpRestore(vg);
     }
-    if(edit_visible)vtb_edit_draw(t,region,ex,ey,ew);
+    if(edit_visible){
+        vtb_edit_draw(t,region,ex,ey,ew);
+        if(ax_table&&g_cur->table_edit_id)
+            collection_link(g_cur->table_edit_id,collection_ax_id(region,t->handle,g_cur->table_edit_row,-1,14),
+                HJP_AX_PLAIN,t->rank[g_cur->table_edit_row],g_cur->table_edit_col,true);
+    }
     if(focus&&visible){hjpBeginPath(vg);hjpRect(vg,cx+1,cy+1,fmaxf(0,cw-2),fmaxf(0,ch-2));hjpStrokeColor(vg,TH_ACCENT);hjpStrokeWidth(vg,2);hjpStroke(vg);}
     t->drawn=end>first?end-first:0;
     g_cur->lay.y=origin+t->count*VTB_ROW_H;
